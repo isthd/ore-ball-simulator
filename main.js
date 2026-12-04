@@ -14,10 +14,10 @@ const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 // ---------- world constants ----------
 const GRAV = 22;
 const BALL_R = 0.22;
-const X0 = -12.5, X1 = 15.5, Z0 = -22.5, Z1 = 22.5; // inner faces of the building walls
+const X0 = -15.5, X1 = 12.5, Z0 = -22.5, Z1 = 22.5; // inner faces of the building walls
 const WT = 0.5, WH = 9, PH = 4.2;                   // wall thickness, height, breakable panel height
 const RIM = { x: 0, y: 3.05, z: -12.3, r: 0.45, tube: 0.035 };
-const IN = { x0: -9.2, x1: 8.7, z0: -16.6, z1: 16.6 }; // where defenders may roam
+const IN = { x0: -8.7, x1: 9.2, z0: -16.6, z1: 16.6 }; // where defenders may roam
 const GAME_TIME = 90;
 const HIP = 0.95;
 const ROLL_ACC = 30, ROLL_MAX = 9, AIR_ACC = 10;
@@ -235,16 +235,16 @@ function buildStands() {
   const h = (i) => 0.55 + i * rise;
   // side stands (right)
   for (let i = 0; i < rows; i++) {
-    addBox(9.6 + i * step, X1, 0, h(i), -17.2, 17.2, standMats[i % 2]);
-    for (let z = -16.8; z < 16.8; z += 0.62) if (Math.random() > 0.12) crowd.push([9.6 + i * step + 0.45, h(i), z + rand(-0.06, 0.06)]);
+    addBox(X0, -(9.6 + i * step), 0, h(i), -17.2, 17.2, standMats[i % 2]);
+    for (let z = -16.8; z < 16.8; z += 0.62) if (Math.random() > 0.12) crowd.push([-(9.6 + i * step + 0.45), h(i), z + rand(-0.06, 0.06)]);
   }
   // end stands
   for (const s of [-1, 1]) {
     for (let i = 0; i < rows; i++) {
       const zi = s * (17.6 + i * step);
       const za = s < 0 ? Z0 : zi, zb = s < 0 ? zi : Z1;
-      addBox(X0, 9.6 + i * step, 0, h(i), za, zb, standMats[i % 2]);
-      for (let x = X0 + 0.5; x < 9.2 + i * step; x += 0.62) if (Math.random() > 0.12) crowd.push([x + rand(-0.06, 0.06), h(i), zi + s * 0.45]);
+      addBox(-(9.6 + i * step), X1, 0, h(i), za, zb, standMats[i % 2]);
+      for (let x = X1 - 0.5; x > -(9.2 + i * step); x -= 0.62) if (Math.random() > 0.12) crowd.push([x + rand(-0.06, 0.06), h(i), zi + s * 0.45]);
     }
   }
   // ad boards
@@ -260,17 +260,17 @@ function buildStands() {
     }
   }, [6, 1]);
   const adMat = MSM({ map: ad, roughness: 0.5, emissive: 0x222222 });
-  addBox(9.15, 9.4, 0, 1.0, -17.2, 17.2, adMat);
+  addBox(-9.4, -9.15, 0, 1.0, -17.2, 17.2, adMat);
   for (const s of [-1, 1]) {
     const z = s * 17.3;
-    addBox(X0, 9.4, 0, 1.0, z - 0.12, z + 0.12, adMat);
+    addBox(-9.4, X1, 0, 1.0, z - 0.12, z + 0.12, adMat);
   }
   // bench side (left)
   const benchMat = MSM({ color: 0x2a3140 }), tableMat = MSM({ color: 0x1b2230 });
-  addBox(-10.8, -10.1, 0, 0.45, -6.5, -1.6, benchMat, { cast: true });
-  addBox(-10.8, -10.1, 0, 0.45, 1.6, 6.5, benchMat, { cast: true });
-  addBox(-9.9, -9.3, 0, 0.85, -1.2, 1.2, tableMat, { cast: true });
-  for (const zz of [-5.8, -4.9, -4.0, -3.1, -2.2, 2.2, 3.1, 4.0, 4.9, 5.8]) crowd.push([-10.45, 0.45, zz, 0x17a39b]);
+  addBox(10.1, 10.8, 0, 0.45, -6.5, -1.6, benchMat, { cast: true });
+  addBox(10.1, 10.8, 0, 0.45, 1.6, 6.5, benchMat, { cast: true });
+  addBox(9.3, 9.9, 0, 0.85, -1.2, 1.2, tableMat, { cast: true });
+  for (const zz of [-5.8, -4.9, -4.0, -3.1, -2.2, 2.2, 3.1, 4.0, 4.9, 5.8]) crowd.push([10.45, 0.45, zz, 0x17a39b]);
 }
 
 const crowdBodyGeo = new THREE.BoxGeometry(0.38, 0.55, 0.3).translate(0, 0.275, 0);
@@ -943,14 +943,15 @@ function ballStep(dt) {
   const grounded = b.groundT > 0;
   if (b.shot && b.shot.phase === 'fly') {
     const rem = _tmp2.subVectors(b.shot.target, b.p);
-    if (rem.length() < 0.45 || b.shot.t > b.shot.T) {
+    if (rem.length() < b.shot.speed * dt * 1.5 || b.shot.t > b.shot.T) {
+      if (b.shot.t <= b.shot.T) b.p.copy(b.shot.target);
       b.shot.phase = 'drop';
-      b.v.set(rem.x * 2, -4.5, rem.z * 2);
+      b.v.set(0, -10, 0);
     } else b.v.copy(rem.setLength(b.shot.speed));
   } else if (!b.shot && b.scoredT <= 0) {
     // the ball keeps pushing up the court; drag steers left/right
-    const fwd = game.state === 'play' && !shot.mode && tapped ? -4.2 : 0;
-    b.v.x = damp(b.v.x, inputDir.x * 6.5, grounded ? 8 : 5, dt);
+    const fwd = game.state === 'play' && !shot.mode && tapped ? -6.5 : 0;
+    b.v.x = damp(b.v.x, inputDir.x * 8, grounded ? 9 : 6, dt);
     b.v.z = damp(b.v.z, fwd, grounded ? 3 : 1.5, dt);
   }
   if (!(b.shot && b.shot.phase === 'fly')) b.v.y -= GRAV * dt;
@@ -1046,7 +1047,7 @@ function scored() {
   shake(0.3);
   if (defenders.length < MAX_DEF) {
     const d = addDefender();
-    d.place(-10.4, rand(-4, 4));
+    d.place(10.4, rand(-4, 4));
   }
 }
 
@@ -1272,8 +1273,8 @@ function updateDefender(d, dt, diff) {
       setLimbTargets(d, dt, { aLx: -1.2 + e * 1.2, aLz: -0.8, lLx: -1.2 + e * 1.1, lRx: -0.3 });
       if (k >= 1) {
         // teleported out of the building? walk back in from the bench
-        if (d.feet.x < X0 || d.feet.x > X1 || d.feet.z < Z0 || d.feet.z > Z1) { d.place(-10.4, rand(-5, 5)); dustBurst(V3(-10.4, 0.5, d.feet.z), 5, 0.3, 0xffffff); }
-        d.feet.x = clamp(d.feet.x, IN.x0 - 1.5, IN.x1 + 0.5);
+        if (d.feet.x < X0 || d.feet.x > X1 || d.feet.z < Z0 || d.feet.z > Z1) { d.place(10.4, rand(-5, 5)); }
+        d.feet.x = clamp(d.feet.x, IN.x0 - 0.5, IN.x1 + 1.5);
         d.feet.z = clamp(d.feet.z, IN.z0, IN.z1);
         d.state = 'guard'; d.t = 0; d.cool = rand(1.0, 2.4) * lerp(1, 0.6, diff);
       }
@@ -1341,7 +1342,7 @@ function updateDefender(d, dt, diff) {
 }
 function clampOutside(d) {
   // keep dive slides from passing through walls/stands
-  d.feet.x = clamp(d.feet.x, X0 + 0.4, 9.0);
+  d.feet.x = clamp(d.feet.x, -9.0, X1 - 0.4);
   d.feet.z = clamp(d.feet.z, -17.0, 17.0);
 }
 function angDamp(a, b, l, dt) {
@@ -1383,10 +1384,10 @@ function shoot(da, power) {
   let dep = perfect ? 0 : clamp((power - 1) * 1.4, -2, 2);
   const gx = RIM.x + px * lat + dx * dep, gz = RIM.z + pz * lat + dz * dep;
   // the ball rockets in a straight line to a point above the rim, then drops
-  const target = V3(gx, RIM.y + 0.75, gz);
+  const target = V3(gx, RIM.y + 0.9, gz);
   const H = target.distanceTo(b.p);
-  b.shot = { t: 0, T: H / 24 + 0.5, perfect, touched: false, blocked: false, phase: 'fly', target, speed: 24 };
-  b.v.subVectors(target, b.p).setLength(24);
+  b.shot = { t: 0, T: H / 36 + 0.5, perfect, touched: false, blocked: false, phase: 'fly', target, speed: 36 };
+  b.v.subVectors(target, b.p).setLength(36);
   shake(0.2);
   stats.attempts++;
   sfx.dash();
@@ -1423,15 +1424,15 @@ function updateCamera(dt, rdt) {
     camPos.copy(cut.pos); camLook.copy(cut.look);
   } else if (shot.mode || ball.shot) {
     // close-up toward the rim
-    want = _tmp.set(b.x * 0.6 + 2.2, Math.max(4.6, b.y + 3.2), Math.max(b.z + 6.5, RIM.z + 7));
+    want = _tmp.set(b.x * 0.5 + 1.2, Math.max(6.5, b.y + 3.5), Math.max(b.z + 7.5, RIM.z + 8.5));
     look = V3((b.x + RIM.x) / 2, (b.y + RIM.y) / 2, (b.z + RIM.z) / 2);
     camPos.lerp(want, 1 - Math.exp(-4 * rdt));
     camLook.lerp(look, 1 - Math.exp(-5 * rdt));
   } else {
     // high, slightly side-on chase camera looking up the court
-    const oy = portrait ? 15 : 12, oz = portrait ? 12.5 : 10.5, ox = 3.2;
-    want = _tmp.set(b.x * 0.75 + ox, oy, b.z + oz);
-    look = V3(b.x * 0.8 - 0.4, 0, b.z - (portrait ? 6.5 : 5.5));
+    const oy = portrait ? 13 : 11, oz = portrait ? 10 : 9, ox = -2.5;
+    want = _tmp.set(b.x * 0.6 + ox, oy, b.z + oz);
+    look = V3(b.x * 0.6 + 2.6, 0, b.z - (portrait ? 10 : 9));
     camPos.x = damp(camPos.x, want.x, 4, rdt); camPos.y = damp(camPos.y, want.y, 3, rdt); camPos.z = damp(camPos.z, want.z, 4, rdt);
     camLook.lerp(look, 1 - Math.exp(-5 * rdt));
   }
@@ -1567,7 +1568,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const rdt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (shot.mode) timeScale = damp(timeScale, shot.t < 2.4 ? 0.2 : 0.45, 12, rdt);
+  if (shot.mode) timeScale = shot.t < 2.4 ? 0.2 : damp(timeScale, 0.45, 6, rdt);
   else if (slowT > 0) { slowT -= rdt; timeScale = damp(timeScale, 0.3, 14, rdt); }
   else timeScale = damp(timeScale, ball.shot ? 0.75 : 1, 6, rdt);
   const dt = game.state === 'paused' ? 0 : rdt * timeScale;
