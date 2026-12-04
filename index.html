@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#11161d">
 <title>俺ボールシミュレーター</title>
 <meta name="description" content="ボールになってディフェンスをかわし、壁をぶち破り、リングへ飛び込む3Dアクション。">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
 </script>
@@ -37,9 +37,10 @@
     <div class="logo"><span class="ballicon"></span>俺ボール<br>シミュレーター</div>
     <p class="lead">ボールになって、ディフェンスをかわしてゴールへ飛び込め。</p>
     <ul class="rules">
-      <li><b>タップ</b>でバウンド。押したまま<b>左右</b>になぞると移動</li>
-      <li>3Pラインの内側に入ると<b>スローモーション</b>。リングへ<b>スワイプ</b>でシュート。向きと長さがズレると外れる</li>
-      <li>ディフェンスは<b>オレンジの扇</b>の方向へ飛びついてくる。シュートはブロックしに跳んでくる</li>
+      <li><b>タップ</b>でドリブル。タップし続けるほど高くバウンドする</li>
+      <li>指を<b>左右</b>に動かすとボールが左右に動く（PCはドラッグ / A・D）</li>
+      <li>赤く光ったディフェンスが飛び込んでくる。跳んでかわせ</li>
+      <li>3Pラインの内側でスローモーション。リングへ<b>スワイプ</b>でシュート</li>
     </ul>
     <button id="startBtn" class="big">スタート</button>
     <p id="best" class="small"></p>
@@ -65,6 +66,6 @@
   </div>
 </div>
 
-<script type="module" src="main.js?v=15"></script>
+<script type="module" src="main.js?v=16"></script>
 </body>
 </html>

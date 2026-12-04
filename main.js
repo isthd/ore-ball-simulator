@@ -530,6 +530,15 @@ class Defender {
     add(new THREE.BoxGeometry(0.19, 0.32, 0.19).translate(0, -0.12, 0), M.shorts, this.legL, 0, 0, 0);
     add(new THREE.BoxGeometry(0.19, 0.32, 0.19).translate(0, -0.12, 0), M.shorts, this.legR, 0, 0, 0);
     this.root = root;
+    // per-defender materials so one player can glow on his own
+    const cache = new Map();
+    root.traverse((o) => {
+      if (!o.isMesh) return;
+      const cl = (m) => { if (!cache.has(m)) cache.set(m, m.clone()); return cache.get(m); };
+      o.material = Array.isArray(o.material) ? o.material.map(cl) : cl(o.material);
+    });
+    this.mats = [...cache.values()];
+    this.glow = 0;
     scene.add(root);
     // telegraph
     this.tele = new THREE.Group();
@@ -616,7 +625,7 @@ function breakPanel(c, dir) {
   const center = c.min.clone().add(c.max).multiplyScalar(0.5);
   dustBurst(center, 18, 1.2);
   dustBurst(center.clone().addScaledVector(V3(dir.x, 0, dir.z).normalize(), 1.5), 10, 1.0);
-  if (game.state === 'play' && cut.t <= 0 && !shot.mode && !ball.shot && performance.now() - cut.last > 8000) {
+  if (false && game.state === 'play' && cut.t <= 0 && !shot.mode && !ball.shot && performance.now() - cut.last > 8000) {
     cut.last = performance.now();
     const n = c.max.x <= X0 + 0.01 ? V3(-1, 0, 0) : c.min.x >= X1 - 0.01 ? V3(1, 0, 0) : c.max.z <= Z0 + 0.01 ? V3(0, 0, -1) : V3(0, 0, 1);
     const tan = V3(-n.z, 0, n.x);
@@ -624,12 +633,11 @@ function breakPanel(c, dir) {
     cut.pos.copy(center).addScaledVector(n, 15).addScaledVector(tan, 7).add(V3(0, 4, 0));
     cut.look.copy(center).addScaledVector(n, 3.5).add(V3(0, -1.2, 0));
     ball.invuln = Math.max(ball.invuln, 2.6);
-    slowmo(1.2);
   }
   sfx.crash();
   shake(0.55);
   stats.walls++;
-  if (game.state === 'play') award(1, '壁をぶち破った！', 'good');
+  if (game.state === 'play') game.me += 1;
 }
 function updateDebris(dt) {
   for (let i = debris.length - 1; i >= 0; i--) {
@@ -749,8 +757,6 @@ function enterShotMode() {
   shot.mode = true; shot.t = 0; shot.armed = false;
   ball.v.y = Math.max(ball.v.y, 7.5);
   aimRing.visible = true;
-  $('shotHint').classList.remove('hidden');
-  $('tapHint').classList.add('hidden');
   sfx.near();
   // the defence rushes in
   const near = defenders.filter((d) => d.state === 'guard').sort((a, c) => a.feet.distanceToSquared(ball.p) - c.feet.distanceToSquared(ball.p));
@@ -759,7 +765,6 @@ function enterShotMode() {
 function exitShotMode() {
   shot.mode = false;
   aimRing.visible = false;
-  $('shotHint').classList.add('hidden');
 }
 function formation() {
   // spread over the court between the ball and the hoop
@@ -786,16 +791,12 @@ function startGame() {
   resetBall(false);
   $('title').classList.add('hidden'); $('over').classList.add('hidden'); $('pause').classList.add('hidden');
   $('hud').classList.remove('hidden');
-  if (!touchUI) $('keys').classList.remove('hidden');
   tapped = false;
-  $('tapHint').classList.remove('hidden');
-  popup('ティップオフ！', 'great', '');
   sfx.whistle();
 }
 function endGame() {
   game.state = 'over';
   exitShotMode();
-  $('tapHint').classList.add('hidden');
   sfx.buzzer();
   setTimeout(() => sfx.cheer(0.4, 2.5), 300);
   $('fMe').textContent = game.me; $('fOp').textContent = game.op;
@@ -856,7 +857,6 @@ addEventListener('pointermove', (e) => {
   if (!ptr.shot) {
     const dx = clamp(ptr.x - ptr.x0, -60, 60);
     steerX = dx / 60;
-    if (Math.abs(dx) > 8) joyEl.style.display = 'block';
     knob.style.transform = `translate(${dx}px,0)`;
   }
 });
@@ -962,7 +962,9 @@ function ballStep(dt) {
     b.p.y = BALL_R;
     if (b.v.y < 0) {
       const iv = -b.v.y;
-      if (iv > 2.4) { b.v.y = iv * 0.62; sfx.bounce(iv); } else b.v.y = 0;
+      const e = b.slam ? 0.95 : 0.7;
+      b.slam = false;
+      if (iv > 2.0) { b.v.y = Math.min(iv * e, 15); sfx.bounce(iv); } else b.v.y = 0;
     }
     b.groundT = 0.1; b.jumps = 0;
   }
@@ -1009,8 +1011,7 @@ function ballStep(dt) {
       // rejected!
       b.shot.blocked = true;
       stats.blocked++;
-      popup('ブロックされた！', 'bad');
-      sfx.hit(); shake(0.3); sparks(b.p, 12, 0xffffff);
+      sfx.hit(); shake(0.2);
       b.v.set(rand(-3, 3), 2.5, Math.abs(b.v.z) * 0.4 + 4);
       continue;
     }
@@ -1040,12 +1041,9 @@ function scored() {
   stats.shots++;
   if (perfect) stats.perfect++;
   game.me += pts;
-  popup(perfect ? 'パーフェクト!!' : s.touched ? 'リングイン！' : 'ナイスシュート！', 'great', `+${pts}`);
   sfx.cheer(0.45, 2.2);
   game.excite = 1;
-  slowmo(0.5);
   shake(0.3);
-  sparks(V3(RIM.x, RIM.y, RIM.z), 28, 0xffd05a);
   if (defenders.length < MAX_DEF) {
     const d = addDefender();
     d.place(-10.4, rand(-4, 4));
@@ -1058,7 +1056,6 @@ function steal(d) {
   ball.dashT = 0;
   game.op += 2;
   stats.steals++;
-  popup('スティールされた…', 'bad', 'DEF +2');
   sfx.whistle(); sfx.aww();
   shake(0.3);
 }
@@ -1077,20 +1074,19 @@ function knock(d, dir, speed) {
   d.tele.visible = false;
   sfx.hit();
   shake(0.35);
-  slowmo(0.18);
-  sparks(d.rp, 14, 0xffffff);
+
   dustBurst(V3(d.rp.x, 0.4, d.rp.z), 4, 0.3);
   if (game.state === 'play') {
     stats.knock++;
-    award(1, '同士討ち！', 'good');
+    game.me += 1;
   }
 }
 
 function nearMiss() {
   stats.near++;
-  award(1, 'ギリギリ回避！', 'good');
+  if (game.state === 'play') game.me += 1;
+  popup('ギリギリ回避！');
   sfx.near();
-  slowmo(0.45);
 }
 
 // ---------- defenders AI ----------
@@ -1336,7 +1332,9 @@ function updateDefender(d, dt, diff) {
       break;
     }
   }
-  if (d.state !== 'windup') d.tele.visible = false;
+  d.tele.visible = false;
+  const glow = d.state === 'windup' ? 0.35 + 0.35 * Math.sin(d.t * 40) : d.state === 'dive' && d.t < 0.6 ? 0.6 : 0;
+  if (glow !== d.glow) { d.glow = glow; for (const m of d.mats) m.emissive.setRGB(glow, 0, 0); }
   d.root.position.copy(d.rp);
   d.root.quaternion.copy(d.rq);
   applyPose(d);
@@ -1355,12 +1353,11 @@ function angDamp(a, b, l, dt) {
 function doBounce() {
   const b = ball;
   if (b.held || b.shot || b.scoredT > 0) return;
-  if (b.p.y > 0.9) return; // the ball has to be near the floor
-  if (!tapped) { tapped = true; $('tapHint').classList.add('hidden'); }
-  b.v.y = 9.2;
-  b.groundT = 0;
-  sfx.bounce(7);
-  dustBurst(V3(b.p.x, 0.1, b.p.z), 2, 0.12, 0xddd6c8);
+  tapped = true;
+  // each tap slaps the ball down; the harder it hits the floor the higher it comes back
+  if (b.v.y > 0) b.v.y = Math.min(b.v.y + 2.5, 15);
+  else b.v.y = -Math.min(Math.abs(b.v.y) + 4.5, 16);
+  b.slam = true;
 }
 
 function handleSwipe(dx, dy) {
@@ -1393,7 +1390,6 @@ function shoot(da, power) {
   shake(0.2);
   stats.attempts++;
   sfx.dash();
-  if (perfect) sparks(b.p, 10, 0xffe27a);
   // the defence jumps to block
   for (const d of defenders) {
     if (d.state !== 'guard') continue;
@@ -1405,7 +1401,6 @@ function shoot(da, power) {
 function missed() {
   ball.shot = null;
   ball.scoredT = 1.2;
-  popup('外れた…', 'bad');
   sfx.aww();
 }
 
@@ -1518,7 +1513,6 @@ function update(dt, rdt) {
     if (!ball.shot && !ball.held && ball.scoredT <= 0 && (ball.p.z < -14.2 || Math.abs(ball.p.x) > 7.9 || ball.p.z > 16)) {
       ball.scoredT = 0.9;
       exitShotMode();
-      popup('アウト！', 'bad');
       sfx.whistle();
     }
   }
@@ -1546,7 +1540,7 @@ function update(dt, rdt) {
   }
   ballMesh.visible = ball.invuln <= 0 || Math.floor(ball.invuln * 12) % 2 === 0 || ball.held;
   ballMarker.position.set(ball.p.x, 0.03, ball.p.z);
-  ballMarker.material.opacity = ball.p.y > 0.6 ? 0.55 : 0;
+  ballMarker.material.opacity = 0;
   ballMarker.scale.setScalar(1 + ball.p.y * 0.08);
   if (aimRing.visible) {
     aimRing.position.copy(ball.p);
