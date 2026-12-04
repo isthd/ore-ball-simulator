@@ -24,7 +24,7 @@ const ROLL_ACC = 30, ROLL_MAX = 9, AIR_ACC = 10;
 const DASH_SPEED = 21, DASH_TIME = 0.26, DASH_CD = 0.85;
 const BREAK_SPEED = 11;
 const THREE_PT = 6.75;
-const START_DEF = 5, MAX_DEF = 9;
+const START_DEF = 3, MAX_DEF = 7;
 
 // ---------- renderer / scene ----------
 const canvas = $('c');
@@ -701,12 +701,13 @@ function updateHUD() {
   const t = Math.max(0, Math.ceil(game.time));
   $('clock').textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
   $('clock').classList.toggle('low', t <= 10);
-  $('dashBtn').style.setProperty('--cd', clamp(ball.dashCD / DASH_CD, 0, 1));
 }
 
 // ---------- game state ----------
 const game = { state: 'title', me: 0, op: 0, time: GAME_TIME, excite: 0 };
-const stats = { near: 0, knock: 0, walls: 0, steals: 0, dunks: 0, threes: 0, shots: 0 };
+const stats = { near: 0, knock: 0, walls: 0, steals: 0, shots: 0, attempts: 0, perfect: 0, blocked: 0 };
+const shot = { mode: false, t: 0, armed: true };
+let tapped = false;
 let timeScale = 1, slowT = 0, shakeAmt = 0;
 const best = () => +(localStorage.getItem('oreball-best') || 0);
 function shake(a) { shakeAmt = Math.max(shakeAmt, a); }
@@ -717,12 +718,28 @@ function award(pts, text, cls, extra) {
   popup(text, cls, extra ?? `+${pts}`);
 }
 
-function resetBall(drop = true) {
-  ball.p.set(0, drop ? 2.4 : BALL_R, 6);
+function resetBall(drop = true, regroup = false) {
+  ball.p.set(0, drop ? 1.6 : BALL_R, 9);
   ball.v.set(0, 0, 0);
   ball.held = null; ball.dashT = 0; ball.assist = false; ball.scoredT = 0;
-  ball.invuln = 1.6; ball.jumps = 0;
+  ball.invuln = 1.6; ball.jumps = 0; ball.shot = null;
+  exitShotMode();
+  shot.armed = true;
+  if (regroup) formation();
   for (const d of defenders) d.cool = Math.max(d.cool, 1.0);
+}
+function enterShotMode() {
+  shot.mode = true; shot.t = 0; shot.armed = false;
+  $('shotHint').classList.remove('hidden');
+  $('tapHint').classList.add('hidden');
+  sfx.near();
+  // the defence rushes in
+  const near = defenders.filter((d) => d.state === 'guard').sort((a, c) => a.feet.distanceToSquared(ball.p) - c.feet.distanceToSquared(ball.p));
+  near.slice(0, 2).forEach((d) => (d.cool = Math.min(d.cool, rand(0, 0.3))));
+}
+function exitShotMode() {
+  shot.mode = false;
+  $('shotHint').classList.add('hidden');
 }
 function formation() {
   defenders.forEach((d, k) => {
@@ -743,32 +760,37 @@ function startGame() {
   debris.length = 0;
   Object.keys(stats).forEach((k) => (stats[k] = 0));
   game.me = 0; game.op = 0; game.time = GAME_TIME; game.state = 'play';
-  resetBall(true);
+  resetBall(false);
   $('title').classList.add('hidden'); $('over').classList.add('hidden'); $('pause').classList.add('hidden');
   $('hud').classList.remove('hidden');
-  if (touchUI) $('btns').classList.remove('hidden'); else $('keys').classList.remove('hidden');
+  if (!touchUI) $('keys').classList.remove('hidden');
+  tapped = false;
+  $('tapHint').classList.remove('hidden');
   popup('ティップオフ！', 'great', '');
   sfx.whistle();
 }
 function endGame() {
   game.state = 'over';
+  exitShotMode();
+  $('tapHint').classList.add('hidden');
   sfx.buzzer();
   setTimeout(() => sfx.cheer(0.4, 2.5), 300);
   $('fMe').textContent = game.me; $('fOp').textContent = game.op;
   $('resTitle').textContent = game.me > game.op ? '勝ち！' : game.me < game.op ? '負け…' : '引き分け';
   const rows = [
-    ['シュート成功', stats.shots], ['ダンク', stats.dunks], ['3ポイント', stats.threes], ['ギリギリ回避', stats.near],
-    ['吹っ飛ばし', stats.knock], ['壁破壊', stats.walls], ['スティールされた', stats.steals], ['得点差', game.me - game.op],
+    ['シュート', `${stats.shots}/${stats.attempts}`], ['パーフェクト', stats.perfect], ['ブロックされた', stats.blocked], ['ギリギリ回避', stats.near],
+    ['同士討ち', stats.knock], ['壁破壊', stats.walls], ['スティールされた', stats.steals], ['得点差', game.me - game.op],
   ];
   $('stats').innerHTML = rows.map(([k, v]) => `<li>${k}<b>${v}</b></li>`).join('');
   const b = best();
   if (game.me > b) { localStorage.setItem('oreball-best', game.me); $('newBest').textContent = `自己ベスト更新！ ${game.me}点`; }
   else $('newBest').textContent = b ? `自己ベスト ${b}点` : '';
-  setTimeout(() => { $('over').classList.remove('hidden'); $('btns').classList.add('hidden'); $('keys').classList.add('hidden'); }, 1300);
+  setTimeout(() => { $('over').classList.remove('hidden'); $('keys').classList.add('hidden'); }, 1300);
 }
 function toTitle() {
   game.state = 'title';
-  ['over', 'pause', 'hud', 'btns', 'keys'].forEach((id) => $(id).classList.add('hidden'));
+  exitShotMode();
+  ['over', 'pause', 'hud', 'keys', 'tapHint'].forEach((id) => $(id).classList.add('hidden'));
   $('title').classList.remove('hidden');
   showBest();
 }
@@ -780,16 +802,16 @@ function togglePause() {
 
 // ---------- input ----------
 const keys = {};
-let jumpQ = false, dashQ = false;
-const joy = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
+let tapQ = false, kbShotQ = false, steerX = 0;
+const ptr = { id: null, x0: 0, y0: 0, x: 0, y: 0, t0: 0, shot: false };
 const touchUI = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (e.repeat) return;
-  if (e.code === 'Space') { jumpQ = true; e.preventDefault(); }
-  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyJ' || e.code === 'KeyK') dashQ = true;
+  if (e.code === 'Space') { tapQ = true; e.preventDefault(); }
+  if (e.code === 'ArrowUp' || e.code === 'KeyW') { kbShotQ = true; e.preventDefault(); }
   if (e.code === 'KeyP' || e.code === 'Escape') togglePause();
-  if (e.code === 'KeyR' && game.state === 'play' && !ball.held) resetBall(true);
+  if (e.code === 'KeyR' && game.state === 'play' && !ball.held && !ball.shot) resetBall(true);
   if (e.code === 'Enter' && (game.state === 'title' || (game.state === 'over' && !$('over').classList.contains('hidden')))) startGame();
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
@@ -797,27 +819,30 @@ addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 const joyEl = $('joy'), knob = $('knob');
 canvas.addEventListener('pointerdown', (e) => {
   sfx.init();
-  if (joy.id !== null || game.state !== 'play') return;
-  if (e.pointerType === 'mouse' && !touchUI) return;
-  if (e.clientX > innerWidth * 0.62 && touchUI) return;
-  joy.id = e.pointerId; joy.ox = e.clientX; joy.oy = e.clientY; joy.x = joy.y = 0;
-  joyEl.style.left = e.clientX + 'px'; joyEl.style.top = e.clientY + 'px'; joyEl.style.display = 'block';
-  knob.style.transform = '';
+  if (ptr.id !== null || game.state !== 'play') return;
+  Object.assign(ptr, { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t0: performance.now(), shot: shot.mode });
+  if (!shot.mode) {
+    tapQ = true;
+    joyEl.style.left = e.clientX + 'px'; joyEl.style.top = e.clientY + 'px'; joyEl.style.display = 'block';
+    knob.style.transform = '';
+  }
 });
 addEventListener('pointermove', (e) => {
-  if (e.pointerId !== joy.id) return;
-  let dx = e.clientX - joy.ox, dy = e.clientY - joy.oy;
-  const l = Math.hypot(dx, dy), R = 55;
-  if (l > R) { dx *= R / l; dy *= R / l; }
-  joy.x = dx / R; joy.y = dy / R;
-  knob.style.transform = `translate(${dx}px,${dy}px)`;
+  if (e.pointerId !== ptr.id) return;
+  ptr.x = e.clientX; ptr.y = e.clientY;
+  if (!ptr.shot) {
+    const dx = clamp(ptr.x - ptr.x0, -60, 60);
+    steerX = dx / 60;
+    knob.style.transform = `translate(${dx}px,0)`;
+  }
 });
-const endJoy = (e) => { if (e.pointerId !== joy.id) return; joy.id = null; joy.x = joy.y = 0; joyEl.style.display = 'none'; };
-addEventListener('pointerup', endJoy);
-addEventListener('pointercancel', endJoy);
-const btn = (id, fn) => $(id).addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); sfx.init(); fn(); });
-btn('jumpBtn', () => (jumpQ = true));
-btn('dashBtn', () => (dashQ = true));
+const endPtr = (e) => {
+  if (e.pointerId !== ptr.id) return;
+  if (ptr.shot && shot.mode && e.type === 'pointerup') handleSwipe(ptr.x - ptr.x0, ptr.y - ptr.y0);
+  ptr.id = null; steerX = 0; joyEl.style.display = 'none';
+};
+addEventListener('pointerup', endPtr);
+addEventListener('pointercancel', endPtr);
 $('startBtn').onclick = startGame;
 $('againBtn').onclick = startGame;
 $('titleBtn').onclick = toTitle;
@@ -830,16 +855,12 @@ showBest();
 
 const inputDir = V3();
 function readInput() {
-  let x = 0, y = 0;
+  let x = steerX;
   if (keys.KeyA || keys.ArrowLeft) x -= 1;
   if (keys.KeyD || keys.ArrowRight) x += 1;
-  if (keys.KeyW || keys.ArrowUp) y -= 1;
-  if (keys.KeyS || keys.ArrowDown) y += 1;
-  x += joy.x; y += joy.y;
-  const l = Math.hypot(x, y);
-  if (l > 1) { x /= l; y /= l; }
-  if (l < 0.12) { x = 0; y = 0; }
-  inputDir.set(x, 0, y); // camera faces -z, so screen-up == -z
+  x = clamp(x, -1, 1);
+  if (Math.abs(x) < 0.08) x = 0;
+  inputDir.set(x, 0, 0); // camera faces -z, so screen-right == +x
 }
 
 // ---------- collision helpers ----------
@@ -885,7 +906,7 @@ function collideRim(rim) {
     nx /= d; ny /= d; nz /= d;
     p.x += nx * (minD - d); p.y += ny * (minD - d); p.z += nz * (minD - d);
     const vn = v.x * nx + v.y * ny + v.z * nz;
-    if (vn < 0) { v.x -= 1.55 * vn * nx; v.y -= 1.55 * vn * ny; v.z -= 1.55 * vn * nz; if (-vn > 1.5) sfx.rim(); }
+    if (vn < 0) { v.x -= 1.55 * vn * nx; v.y -= 1.55 * vn * ny; v.z -= 1.55 * vn * nz; if (-vn > 1.5) sfx.rim(); if (ball.shot) ball.shot.touched = true; }
   }
 }
 
@@ -893,17 +914,12 @@ function ballStep(dt) {
   const b = ball;
   if (b.held) return;
   const grounded = b.groundT > 0;
-  if (grounded) {
-    b.v.x += inputDir.x * ROLL_ACC * dt;
-    b.v.z += inputDir.z * ROLL_ACC * dt;
-    const s = Math.hypot(b.v.x, b.v.z);
-    if (b.dashT <= 0 && s > ROLL_MAX) { const k = damp(s, ROLL_MAX, 5, dt) / s; b.v.x *= k; b.v.z *= k; }
-    if (inputDir.lengthSq() < 0.01 && b.dashT <= 0) { const k = Math.exp(-2.4 * dt); b.v.x *= k; b.v.z *= k; }
-  } else if (b.assistT <= 0) {
-    b.v.x += inputDir.x * AIR_ACC * dt;
-    b.v.z += inputDir.z * AIR_ACC * dt;
+  if (!b.shot && b.scoredT <= 0) {
+    // left/right steering while bouncing
+    b.v.x = damp(b.v.x, inputDir.x * 6.5, grounded ? 8 : 5, dt);
+    if (grounded) b.v.z *= Math.exp(-1.2 * dt);
   }
-  b.v.y -= GRAV * (b.dashT > 0 && !b.assist ? 0.2 : 1) * dt;
+  b.v.y -= GRAV * dt;
   b.prev.copy(b.p);
   b.p.addScaledVector(b.v, dt);
 
@@ -935,12 +951,8 @@ function ballStep(dt) {
   }
   collideRim(RIM);
 
-  // magnet + score
+  // score
   const hd = Math.hypot(b.p.x - RIM.x, b.p.z - RIM.z);
-  if (b.p.y > RIM.y && b.p.y < RIM.y + 1.4 && hd < 0.85 && b.v.y < 1) {
-    b.v.x += (RIM.x - b.p.x) * 9 * dt;
-    b.v.z += (RIM.z - b.p.z) * 9 * dt;
-  }
   if (b.scoredT <= 0 && b.prev.y >= RIM.y && b.p.y < RIM.y && hd < RIM.r - 0.06) scored();
 
   // defenders
@@ -958,7 +970,16 @@ function ballStep(dt) {
       b.v.multiplyScalar(0.8);
       continue;
     }
-    if (d.state === 'dive' && b.invuln <= 0 && b.scoredT <= 0 && game.state === 'play') { steal(d); break; }
+    if (d.state === 'dive' && b.invuln <= 0 && b.scoredT <= 0 && !b.shot && game.state === 'play') { steal(d); break; }
+    if (b.shot && !b.shot.blocked && game.state === 'play') {
+      // rejected!
+      b.shot.blocked = true;
+      stats.blocked++;
+      popup('ブロックされた！', 'bad');
+      sfx.hit(); shake(0.3); sparks(b.p, 12, 0xffffff);
+      b.v.set(rand(-3, 3), 2.5, Math.abs(b.v.z) * 0.4 + 4);
+      continue;
+    }
     // push out
     _n.subVectors(b.p, _cp);
     const l = _n.length() || 1;
@@ -972,18 +993,18 @@ function ballStep(dt) {
 
 function scored() {
   const b = ball;
-  b.scoredT = 1.3;
+  b.scoredT = 1.4;
   targetNet.swish = 1;
   sfx.swish();
-  const dunk = b.assistT > 0 && b.dunk;
-  const three = Math.hypot(b.leave.x - RIM.x, b.leave.z - RIM.z) > THREE_PT;
+  const s = b.shot || {};
+  b.shot = null;
   if (game.state !== 'play') return;
-  const pts = three ? 3 : 2;
+  const perfect = s.perfect && !s.touched;
+  const pts = perfect ? 3 : 2;
   stats.shots++;
-  if (dunk) stats.dunks++;
-  if (three) stats.threes++;
+  if (perfect) stats.perfect++;
   game.me += pts;
-  popup(dunk ? 'ダンク!!' : three ? 'スリーポイント！' : b.assistT > 0 ? 'ダッシュシュート！' : 'ナイスシュート！', 'great', `+${pts}`);
+  popup(perfect ? 'パーフェクト!!' : s.touched ? 'リングに当たって…イン！' : 'ナイスシュート！', 'great', `+${pts}`);
   sfx.cheer(0.45, 2.2);
   game.excite = 1;
   slowmo(0.5);
@@ -1025,7 +1046,7 @@ function knock(d, dir, speed) {
   dustBurst(V3(d.rp.x, 0.4, d.rp.z), 4, 0.3);
   if (game.state === 'play') {
     stats.knock++;
-    award(counter ? 2 : 1, counter ? 'カウンター！' : '吹っ飛ばし！', 'good');
+    award(1, '同士討ち！', 'good');
   }
 }
 
@@ -1117,8 +1138,12 @@ function updateDefender(d, dt, diff) {
         lLx: sw * 0.75 * d.runAmt - 0.15, lRx: -sw * 0.75 * d.runAmt - 0.15,
       });
       // block shots near the rim
+      if (d.blockDelay > 0) {
+        d.blockDelay -= dt;
+        if (d.blockDelay <= 0 && ball.shot) { d.state = 'block'; d.t = 0; d.vy = 7.0 + diff * 0.8; d.y = 0; d.blockCD = 2.2; break; }
+      }
       const hoopD = Math.hypot(b.x - RIM.x, b.z - RIM.z);
-      if (active && d.blockCD <= 0 && b.y > 1.4 && hoopD < 6 && distB < 1.9 && ball.v.y > -2) {
+      if (active && !ball.shot && d.blockCD <= 0 && b.y > 2.2 && hoopD < 6 && distB < 1.9 && ball.v.y > -2) {
         d.state = 'block'; d.t = 0; d.vy = 7.2 + diff; d.y = 0; d.blockCD = 2.2;
         break;
       }
@@ -1162,6 +1187,11 @@ function updateDefender(d, dt, diff) {
       if (d.y <= 0) { d.y = 0; d.vy = 0; }
       if (d.t > 0.32 && d.y === 0) d.vel.multiplyScalar(Math.exp(-5 * dt));
       clampOutside(d);
+      // a diving defender who misses can wipe out a teammate
+      if (d.t < 0.6 && Math.hypot(d.vel.x, d.vel.z) > 5) for (const o of defenders) {
+        if (o === d || o.state === 'fly' || o.state === 'down' || o.state === 'caught' || o.knockCD > 0) continue;
+        if (Math.hypot(o.feet.x - d.feet.x, o.feet.z - d.feet.z) < 0.8) { knock(o, d.vel, 10); d.vel.multiplyScalar(0.5); }
+      }
       const pitch = Math.min(Math.PI / 2, 0.55 + d.t * 6);
       d.rp.set(d.feet.x, lerp(HIP - 0.25, 0.2, pitch / (Math.PI / 2)) + d.y, d.feet.z);
       uprightQ(d.yaw, pitch, d.rq);
@@ -1285,47 +1315,61 @@ function angDamp(a, b, l, dt) {
 }
 
 // ---------- ball actions ----------
-function doJump() {
+function doBounce() {
   const b = ball;
-  if (b.held) return;
-  if (b.groundT > 0) { b.v.y = 10.5; b.groundT = 0; b.jumps = 1; b.leave.copy(b.p); sfx.jump(); dustBurst(V3(b.p.x, 0.1, b.p.z), 3, 0.15, 0xddd6c8); }
-  else if (b.jumps < 2) { b.v.y = Math.max(b.v.y, 0) * 0.3 + 9; b.jumps = 2; sfx.jump(); sparks(b.p, 6, 0xffffff); }
+  if (b.held || b.shot || b.scoredT > 0) return;
+  if (b.p.y > 1.4) return; // the ball has to be near the floor to be slapped down again
+  if (!tapped) { tapped = true; $('tapHint').classList.add('hidden'); }
+  b.v.y = 7.8;
+  b.v.z = Math.max(-7.5, Math.min(b.v.z, 0) - 3.4);
+  b.groundT = 0;
+  sfx.bounce(7);
+  dustBurst(V3(b.p.x, 0.1, b.p.z), 2, 0.12, 0xddd6c8);
 }
-function doDash() {
+
+function handleSwipe(dx, dy) {
+  if (!shot.mode || ball.held || ball.shot) return;
+  if (-dy < 28) return; // has to go upward
+  const bs = ball.p.clone().project(camera), rs = V3(RIM.x, RIM.y, RIM.z).project(camera);
+  const bx = (bs.x + 1) / 2 * innerWidth, by = (1 - bs.y) / 2 * innerHeight;
+  const rx = (rs.x + 1) / 2 * innerWidth, ry = (1 - rs.y) / 2 * innerHeight;
+  const want = Math.atan2(ry - by, rx - bx), got = Math.atan2(dy, dx);
+  let da = got - want;
+  da = Math.atan2(Math.sin(da), Math.cos(da));
+  const L0 = clamp(Math.hypot(rx - bx, ry - by) * 0.8, 110, 340);
+  shoot(da, Math.hypot(dx, dy) / L0);
+}
+
+function shoot(da, power) {
   const b = ball;
-  if (b.held || b.dashCD > 0) return;
-  const dir = V3();
-  if (inputDir.lengthSq() > 0.01) dir.copy(inputDir).normalize();
-  else { dir.set(b.v.x, 0, b.v.z); if (dir.lengthSq() < 1) dir.set(0, 0, -1); dir.normalize(); }
-  b.dashCD = DASH_CD;
-  b.dashT = DASH_TIME;
-  b.assist = false;
-  const airborne = b.groundT <= 0 && b.p.y > 0.8;
-  const tx = RIM.x - b.p.x, tz = RIM.z - b.p.z, tl = Math.hypot(tx, tz);
-  if (airborne && tl < 9.5 && tl > 0.8 && (dir.x * tx + dir.z * tz) / tl > 0.35 && b.p.z > RIM.z) {
-    // airborne dash toward the rim: ballistic arc that clears the front of the rim and drops in
-    // aim at a point under the rim centre and pick the flight time whose arc stays clear of the rim tube
-    const aimY = RIM.y - 0.6, L = tl;
-    const yAt = (s, T) => b.p.y + (aimY - b.p.y) * s + 0.5 * GRAV * T * T * s * (1 - s);
-    let T = 0.3 + tl / 16;
-    for (; T < 1.5; T += 0.03) {
-      let ok = true;
-      for (let i = 0; i <= 60 && ok; i++) {
-        const s = i / 60, dd = tl - s * L, y = yAt(s, T);
-        for (const edge of [RIM.r, -RIM.r]) if (Math.hypot(dd - edge, y - RIM.y) < BALL_R + RIM.tube + 0.06) ok = false;
-      }
-      if (ok) break;
-    }
-    b.v.x = tx / T; b.v.z = tz / T;
-    b.v.y = (aimY - b.p.y + 0.5 * GRAV * T * T) / T;
-    b.assist = true; b.assistT = T + 0.35;
-    b.dunk = tl < 3.2;
-  } else {
-    b.v.x = dir.x * DASH_SPEED; b.v.z = dir.z * DASH_SPEED;
-    b.v.y = airborne ? Math.max(b.v.y, 2.5) : Math.max(b.v.y, 0.6);
-  }
+  exitShotMode();
+  const tx = RIM.x - b.p.x, tz = RIM.z - b.p.z, D = Math.hypot(tx, tz) || 1;
+  const dx = tx / D, dz = tz / D, px = -dz, pz = dx;
+  const perfect = Math.abs(da) < 0.07 && Math.abs(power - 1) < 0.13;
+  let lat = perfect ? 0 : clamp(da * D * 0.6, -1.8, 1.8);
+  let dep = perfect ? 0 : clamp((power - 1) * 1.4, -2, 2);
+  const gx = RIM.x + px * lat + dx * dep, gz = RIM.z + pz * lat + dz * dep;
+  const aimY = RIM.y - 0.05;
+  const hx = gx - b.p.x, hz = gz - b.p.z, H = Math.hypot(hx, hz);
+  const T = 0.72 + H * 0.055;
+  b.v.set(hx / T, (aimY - b.p.y + 0.5 * GRAV * T * T) / T, hz / T);
+  b.shot = { t: 0, T, perfect, touched: false, blocked: false };
+  stats.attempts++;
   sfx.dash();
-  shake(0.08);
+  if (perfect) sparks(b.p, 10, 0xffe27a);
+  // the defence jumps to block
+  for (const d of defenders) {
+    if (d.state !== 'guard') continue;
+    const dist = Math.hypot(d.feet.x - b.p.x, d.feet.z - b.p.z);
+    if (dist < 1.9) d.blockDelay = rand(0.12, 0.32) + dist * 0.08;
+  }
+}
+
+function missed() {
+  ball.shot = null;
+  ball.scoredT = 1.2;
+  popup('外れた…', 'bad');
+  sfx.aww();
 }
 
 // ---------- camera ----------
@@ -1384,14 +1428,16 @@ function update(dt, rdt) {
   }
   const playing = game.state === 'play' || game.state === 'over' || game.state === 'title';
   if (game.state === 'play') {
-    if (jumpQ) doJump();
-    if (dashQ) doDash();
+    if (tapQ) doBounce();
+    if (kbShotQ && shot.mode) shoot(rand(-0.12, 0.12), 1 + rand(-0.2, 0.2));
   } else if (game.state === 'title') {
-    // attract mode: ball wanders around
+    // attract mode: the ball dribbles up the court by itself
     const t = performance.now() / 1000;
-    inputDir.set(Math.sin(t * 0.7), 0, Math.cos(t * 0.45) * 0.8).multiplyScalar(0.5);
+    inputDir.set(Math.sin(t * 0.8) * 0.6, 0, 0);
+    if (ball.p.y < 0.5 && ball.v.y <= 0.5) { ball.v.y = 7.5; ball.v.z = Math.min(ball.v.z, 0) - 2.5; }
+    if (ball.p.z < -8 || ball.outside) { ball.p.set(0, 1, 9); ball.v.set(0, 0, 0); }
   }
-  jumpQ = dashQ = false;
+  tapQ = kbShotQ = false;
   if (!playing) return;
 
   const n = Math.max(1, Math.ceil(dt / (1 / 120)));
@@ -1403,7 +1449,31 @@ function update(dt, rdt) {
   ball.dashT -= dt; ball.dashCD -= dt; ball.invuln -= dt; ball.assistT -= dt;
   if (ball.dashT <= 0) ball.assist = false;
   if (ball.groundT > 0) ball.leave.copy(ball.p);
-  if (ball.scoredT > 0) { ball.scoredT -= dt; if (ball.scoredT <= 0) resetBall(true); }
+  if (ball.scoredT > 0) { ball.scoredT -= dt; if (ball.scoredT <= 0) resetBall(true, game.state === 'play'); }
+
+  // shot flight / shot zone
+  if (ball.shot) {
+    const s = ball.shot;
+    s.t += dt;
+    if (s.t > s.T + 0.15 && (ball.p.y < 0.7 || s.t > s.T + 1.6)) missed();
+  }
+  if (game.state === 'play') {
+    const hdR = Math.hypot(ball.p.x - RIM.x, ball.p.z - RIM.z);
+    const inside = hdR < THREE_PT && ball.p.z > RIM.z - 0.3;
+    if (!shot.mode && shot.armed && inside && !ball.held && !ball.shot && ball.scoredT <= 0) enterShotMode();
+    if (shot.mode) {
+      shot.t += rdt;
+      if (!inside || ball.held) exitShotMode();
+    }
+    if (!shot.armed && !shot.mode && !inside && !ball.shot) shot.armed = true;
+    // out of bounds → back to the start
+    if (!ball.shot && !ball.held && ball.scoredT <= 0 && (ball.p.z < -14.2 || Math.abs(ball.p.x) > 7.9 || ball.p.z > 16)) {
+      ball.scoredT = 0.9;
+      exitShotMode();
+      popup('アウト！', 'bad');
+      sfx.whistle();
+    }
+  }
 
   if (ball.held) {
     const d = ball.held;
@@ -1430,7 +1500,7 @@ function update(dt, rdt) {
   ballMarker.position.set(ball.p.x, 0.03, ball.p.z);
   ballMarker.material.opacity = ball.p.y > 0.6 ? 0.55 : 0;
   ballMarker.scale.setScalar(1 + ball.p.y * 0.08);
-  if (ball.dashT > 0 || ball.v.length() > 13) {
+  if (ball.shot || ball.v.length() > 13) {
     for (let i = 0; i < 2; i++) spawnPart(ball.p.clone().add(V3(rand(-0.08, 0.08), rand(-0.08, 0.08), rand(-0.08, 0.08))), { add: true, color: 0xff8a2a, size: 0.55, size1: 0.05, life: 0.35, opacity: 0.8 });
   }
   // rim glow when close
@@ -1450,8 +1520,9 @@ function frame(now) {
   requestAnimationFrame(frame);
   const rdt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (slowT > 0) { slowT -= rdt; timeScale = damp(timeScale, 0.3, 14, rdt); }
-  else timeScale = damp(timeScale, 1, 6, rdt);
+  if (shot.mode) timeScale = damp(timeScale, shot.t < 2.4 ? 0.2 : 0.45, 12, rdt);
+  else if (slowT > 0) { slowT -= rdt; timeScale = damp(timeScale, 0.3, 14, rdt); }
+  else timeScale = damp(timeScale, ball.shot ? 0.75 : 1, 6, rdt);
   const dt = game.state === 'paused' ? 0 : rdt * timeScale;
   if (game.state !== 'paused') update(dt, rdt);
   updateCamera(dt, rdt);
@@ -1466,4 +1537,4 @@ resetBall(false);
 requestAnimationFrame(frame);
 
 // debug hook for automated checks
-window.__ore = { game, ball, defenders, colliders, stats, startGame };
+window.__ore = { game, ball, defenders, colliders, stats, startGame, shot, handleSwipe, camera };

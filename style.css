@@ -44,6 +44,13 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; }
 #joy { position: fixed; width: 120px; height: 120px; margin: -60px 0 0 -60px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); background: rgba(255,255,255,.08); pointer-events: none; display: none; z-index: 4; }
 #knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: rgba(255,140,40,.8); box-shadow: 0 2px 8px rgba(0,0,0,.3); }
 
+.hint { position: fixed; left: 0; right: 0; bottom: 16%; text-align: center; font-weight: 900; font-size: clamp(22px, 6vw, 34px);
+  text-shadow: 0 3px 0 rgba(0,0,0,.45), 0 0 16px rgba(0,0,0,.4); pointer-events: none; z-index: 6; animation: pulse 1s ease-in-out infinite; }
+.hint small { display: block; font-size: 14px; font-weight: 700; color: #dfe6ee; margin-top: 4px; }
+.hint.shot { color: #ffe27a; bottom: 22%; }
+.hint .arrow { display: block; font-size: 1.8em; line-height: 1; animation: flick .9s ease-in infinite; }
+@keyframes pulse { 50% { transform: scale(1.06); } }
+@keyframes flick { 0% { transform: translateY(30px); opacity: 0; } 30% { opacity: 1; } 100% { transform: translateY(-30px); opacity: 0; } }
 #btns { position: fixed; right: max(14px, env(safe-area-inset-right)); bottom: max(18px, env(safe-area-inset-bottom)); display: flex; gap: 14px; align-items: flex-end; z-index: 5; }
 #btns button { border-radius: 50%; font-weight: 900; color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.35); touch-action: none; position: relative; overflow: hidden; }
 #jumpBtn { width: 78px; height: 78px; background: rgba(40,140,230,.85); font-size: 14px; margin-bottom: 40px; }
