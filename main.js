@@ -24,7 +24,7 @@ const ROLL_ACC = 30, ROLL_MAX = 9, AIR_ACC = 10;
 const DASH_SPEED = 21, DASH_TIME = 0.26, DASH_CD = 0.85;
 const BREAK_SPEED = 11;
 const THREE_PT = 6.75;
-const START_DEF = 3, MAX_DEF = 7;
+const START_DEF = 7, MAX_DEF = 11;
 
 // ---------- renderer / scene ----------
 const canvas = $('c');
@@ -137,16 +137,18 @@ function buildFloor() {
 
     const lw = 0.06 * PX;
     for (const s of [-1, 1]) {
-      const rz = s * 12.3, base = s * 14, ft = s * 8.2;
+      const rz = s * 12.3, base = s * 14, ft = s * 8.2, a1 = Math.atan2(1.42, 6.6);
       // 3pt zone tint
-      g.fillStyle = 'rgba(255,140,40,.10)';
-      const a1 = Math.atan2(1.42, 6.6);
+      if (s < 0) {
+      g.fillStyle = 'rgba(38,120,170,.82)';
+
       g.beginPath();
       if (s < 0) { g.moveTo(mx(-6.6), mz(base)); g.lineTo(mx(-6.6), mz(rz + 1.42)); g.arc(mx(0), mz(rz), 6.75 * PX, Math.PI - a1, a1, true); g.lineTo(mx(6.6), mz(base)); }
       else { g.moveTo(mx(-6.6), mz(base)); g.lineTo(mx(-6.6), mz(rz - 1.42)); g.arc(mx(0), mz(rz), 6.75 * PX, Math.PI + a1, -a1, false); g.lineTo(mx(6.6), mz(base)); }
       g.closePath(); g.fill();
+      }
       // key paint
-      g.fillStyle = '#1f4fa3';
+      g.fillStyle = 'rgba(18,70,120,.55)';
       g.fillRect(mx(-2.45), Math.min(mz(base), mz(ft)), 4.9 * PX, 5.8 * PX);
       g.strokeStyle = '#fff'; g.lineWidth = lw;
       g.strokeRect(mx(-2.45), Math.min(mz(base), mz(ft)), 4.9 * PX, 5.8 * PX);
@@ -452,6 +454,10 @@ scene.add(ballMesh);
 const ballMarker = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.4, 32), new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.6, depthWrite: false }));
 ballMarker.rotation.x = -Math.PI / 2;
 scene.add(ballMarker);
+const aimRing = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.52, 40), new THREE.MeshBasicMaterial({ color: 0x5dff7a, transparent: true, opacity: 0.9, depthTest: false, side: THREE.DoubleSide }));
+aimRing.renderOrder = 10;
+aimRing.visible = false;
+scene.add(aimRing);
 
 const ball = {
   p: V3(0, BALL_R, 6), v: V3(), prev: V3(), groundT: 0, jumps: 0,
@@ -609,6 +615,17 @@ function breakPanel(c, dir) {
   while (debris.length > 160) { const o = debris.shift(); scene.remove(o.m); o.m.geometry.dispose(); }
   const center = c.min.clone().add(c.max).multiplyScalar(0.5);
   dustBurst(center, 18, 1.2);
+  dustBurst(center.clone().addScaledVector(V3(dir.x, 0, dir.z).normalize(), 1.5), 10, 1.0);
+  if (game.state === 'play' && cut.t <= 0 && !shot.mode && !ball.shot && performance.now() - cut.last > 8000) {
+    cut.last = performance.now();
+    const n = c.max.x <= X0 + 0.01 ? V3(-1, 0, 0) : c.min.x >= X1 - 0.01 ? V3(1, 0, 0) : c.max.z <= Z0 + 0.01 ? V3(0, 0, -1) : V3(0, 0, 1);
+    const tan = V3(-n.z, 0, n.x);
+    cut.t = 2.0;
+    cut.pos.copy(center).addScaledVector(n, 15).addScaledVector(tan, 7).add(V3(0, 4, 0));
+    cut.look.copy(center).addScaledVector(n, 3.5).add(V3(0, -1.2, 0));
+    ball.invuln = Math.max(ball.invuln, 2.6);
+    slowmo(1.2);
+  }
   sfx.crash();
   shake(0.55);
   stats.walls++;
@@ -730,6 +747,8 @@ function resetBall(drop = true, regroup = false) {
 }
 function enterShotMode() {
   shot.mode = true; shot.t = 0; shot.armed = false;
+  ball.v.y = Math.max(ball.v.y, 7.5);
+  aimRing.visible = true;
   $('shotHint').classList.remove('hidden');
   $('tapHint').classList.add('hidden');
   sfx.near();
@@ -739,13 +758,17 @@ function enterShotMode() {
 }
 function exitShotMode() {
   shot.mode = false;
+  aimRing.visible = false;
   $('shotHint').classList.add('hidden');
 }
 function formation() {
+  // spread over the court between the ball and the hoop
+  const spots = [[0, 4.5], [-4, 1.5], [4, 1], [-1.5, -1.5], [2.5, -3], [-5, -4.5], [5.5, -6], [0, -6.5], [-3, -9], [3, -10], [0, -12]];
   defenders.forEach((d, k) => {
-    const a = (k / Math.max(1, defenders.length)) * Math.PI - Math.PI;
-    d.place(Math.cos(a) * 5, -6 + Math.sin(a) * 3.5 + (k % 2) * 2);
-    d.yaw = 0; d.cool = rand(1.4, 2.8);
+    const sp = spots[k % spots.length];
+    d.place(sp[0] + rand(-0.6, 0.6), sp[1] + rand(-0.6, 0.6));
+    d.yaw = 0; d.cool = rand(0.6, 2.2);
+    d.f = clamp((sp[1] - 6) / -19, 0.05, 0.95); d.lat = sp[0];
   });
 }
 function startGame() {
@@ -823,7 +846,7 @@ canvas.addEventListener('pointerdown', (e) => {
   Object.assign(ptr, { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t0: performance.now(), shot: shot.mode });
   if (!shot.mode) {
     tapQ = true;
-    joyEl.style.left = e.clientX + 'px'; joyEl.style.top = e.clientY + 'px'; joyEl.style.display = 'block';
+    joyEl.style.left = e.clientX + 'px'; joyEl.style.top = e.clientY + 'px';
     knob.style.transform = '';
   }
 });
@@ -833,12 +856,16 @@ addEventListener('pointermove', (e) => {
   if (!ptr.shot) {
     const dx = clamp(ptr.x - ptr.x0, -60, 60);
     steerX = dx / 60;
+    if (Math.abs(dx) > 8) joyEl.style.display = 'block';
     knob.style.transform = `translate(${dx}px,0)`;
   }
 });
 const endPtr = (e) => {
   if (e.pointerId !== ptr.id) return;
-  if (ptr.shot && shot.mode && e.type === 'pointerup') handleSwipe(ptr.x - ptr.x0, ptr.y - ptr.y0);
+  if (ptr.shot && shot.mode && e.type === 'pointerup') {
+    if (Math.hypot(ptr.x - ptr.x0, ptr.y - ptr.y0) < 20) doBounce();
+    else handleSwipe(ptr.x - ptr.x0, ptr.y - ptr.y0);
+  }
   ptr.id = null; steerX = 0; joyEl.style.display = 'none';
 };
 addEventListener('pointerup', endPtr);
@@ -864,7 +891,7 @@ function readInput() {
 }
 
 // ---------- collision helpers ----------
-const _n = V3();
+const _n = V3(), _tmp2 = V3();
 function sphereAABB(p, r, c) {
   if (p.x + r < c.min.x || p.x - r > c.max.x || p.y + r < c.min.y || p.y - r > c.max.y || p.z + r < c.min.z || p.z - r > c.max.z) return -1;
   const qx = clamp(p.x, c.min.x, c.max.x), qy = clamp(p.y, c.min.y, c.max.y), qz = clamp(p.z, c.min.z, c.max.z);
@@ -914,12 +941,19 @@ function ballStep(dt) {
   const b = ball;
   if (b.held) return;
   const grounded = b.groundT > 0;
-  if (!b.shot && b.scoredT <= 0) {
-    // left/right steering while bouncing
+  if (b.shot && b.shot.phase === 'fly') {
+    const rem = _tmp2.subVectors(b.shot.target, b.p);
+    if (rem.length() < 0.45 || b.shot.t > b.shot.T) {
+      b.shot.phase = 'drop';
+      b.v.set(rem.x * 2, -4.5, rem.z * 2);
+    } else b.v.copy(rem.setLength(b.shot.speed));
+  } else if (!b.shot && b.scoredT <= 0) {
+    // the ball keeps pushing up the court; drag steers left/right
+    const fwd = game.state === 'play' && !shot.mode && tapped ? -4.2 : 0;
     b.v.x = damp(b.v.x, inputDir.x * 6.5, grounded ? 8 : 5, dt);
-    if (grounded) b.v.z *= Math.exp(-1.2 * dt);
+    b.v.z = damp(b.v.z, fwd, grounded ? 3 : 1.5, dt);
   }
-  b.v.y -= GRAV * dt;
+  if (!(b.shot && b.shot.phase === 'fly')) b.v.y -= GRAV * dt;
   b.prev.copy(b.p);
   b.p.addScaledVector(b.v, dt);
 
@@ -988,6 +1022,8 @@ function ballStep(dt) {
     const vn = b.v.dot(_n);
     if (vn < 0) b.v.addScaledVector(_n, -1.5 * vn);
     b.v.x += d.vel.x * 0.15; b.v.z += d.vel.z * 0.15;
+    // slip around the body instead of getting pinned
+    b.v.x += (Math.sign(b.p.x - _cp.x) || (Math.random() < 0.5 ? -1 : 1)) * 0.25;
   }
 }
 
@@ -1004,7 +1040,7 @@ function scored() {
   stats.shots++;
   if (perfect) stats.perfect++;
   game.me += pts;
-  popup(perfect ? 'パーフェクト!!' : s.touched ? 'リングに当たって…イン！' : 'ナイスシュート！', 'great', `+${pts}`);
+  popup(perfect ? 'パーフェクト!!' : s.touched ? 'リングイン！' : 'ナイスシュート！', 'great', `+${pts}`);
   sfx.cheer(0.45, 2.2);
   game.excite = 1;
   slowmo(0.5);
@@ -1035,7 +1071,7 @@ function knock(d, dir, speed) {
   if (counter) diving--;
   d.state = 'fly'; d.t = 0; d.settleT = 0; d.knockCD = 0.6;
   d.rp.y = Math.max(d.rp.y, 0.6);
-  d.flyV.copy(h).multiplyScalar(7 + speed * 0.45).add(V3(0, rand(5.5, 8.5), 0));
+  d.flyV.copy(h).multiplyScalar(9 + speed * 0.9 + rand(0, 5)).add(V3(rand(-3, 3), rand(7, 11), rand(-3, 3)));
   const tumble = V3(h.z, 0, -h.x).multiplyScalar(-rand(8, 13));
   d.angVel.copy(tumble).add(V3(rand(-3, 3), rand(-6, 6), rand(-3, 3)));
   d.tele.visible = false;
@@ -1071,10 +1107,10 @@ function aiTargets() {
   const avail = defenders.filter((d) => d.state === 'guard' || d.state === 'windup');
   avail.sort((a, c) => a.feet.distanceToSquared(b) - c.feet.distanceToSquared(b));
   avail.forEach((d, k) => {
-    if (k < 2) {
-      const off = k === 0 ? 0.8 : 1.8;
-      d.tx = bx + dx * off + (k === 1 ? px * Math.sign(d.lat || 1) * 1.4 : 0);
-      d.tz = bz + dz * off + (k === 1 ? pz * Math.sign(d.lat || 1) * 1.4 : 0);
+    if (k < 3) {
+      const off = k === 0 ? 3.0 : k === 1 ? 4.0 : 5.0;
+      d.tx = bx + dx * off + (k === 0 ? 0 : px * Math.sign(d.lat || 1) * (1.5 + k));
+      d.tz = bz + dz * off + (k === 0 ? 0 : pz * Math.sign(d.lat || 1) * (1.5 + k));
     } else {
       const ax = lerp(bx, hx, d.f), az = lerp(bz, hz, d.f);
       const spread = d.lat * (0.35 + 0.65 * Math.min(1, dl / 12));
@@ -1147,17 +1183,17 @@ function updateDefender(d, dt, diff) {
         d.state = 'block'; d.t = 0; d.vy = 7.2 + diff; d.y = 0; d.blockCD = 2.2;
         break;
       }
-      const maxDivers = 1 + Math.floor(diff * 2.2);
-      if (active && d.cool <= 0 && ball.invuln <= 0 && distB > 1.1 && distB < 4.4 && b.y < 1.9 && diving < maxDivers) {
+      const maxDivers = 2 + Math.floor(diff * 2.5);
+      if (active && d.cool <= 0 && ball.invuln <= 0 && distB > 1.3 && distB < 6.0 && b.y < 1.4 && diving < maxDivers) {
         d.state = 'windup'; d.t = 0; diving++;
-        d.windup = lerp(0.48, 0.3, diff);
+        d.windup = lerp(0.42, 0.26, diff);
       }
       break;
     }
     case 'windup': {
       d.vel.multiplyScalar(Math.exp(-8 * dt));
       d.feet.addScaledVector(d.vel, dt);
-      const lead = _tmp.set(b.x + ball.v.x * 0.2, 0, b.z + ball.v.z * 0.2);
+      const lead = _tmp.set(b.x + ball.v.x * 0.35, 0, b.z + ball.v.z * 0.35);
       d.yaw = angDamp(d.yaw, Math.atan2(lead.x - d.feet.x, lead.z - d.feet.z), 10, dt);
       const k = clamp(d.t / d.windup, 0, 1);
       d.rp.set(d.feet.x, HIP - 0.12 - 0.18 * k, d.feet.z);
@@ -1172,10 +1208,10 @@ function updateDefender(d, dt, diff) {
       if (d.t >= d.windup) {
         const lx = lead.x - d.feet.x, lz = lead.z - d.feet.z, ll = Math.hypot(lx, lz) || 1;
         d.diveDir.set(lx / ll, 0, lz / ll);
-        const sp = 10 + diff * 2;
+        const sp = 12 + diff * 3;
         d.vel.set(d.diveDir.x * sp, 0, d.diveDir.z * sp);
         d.yaw = Math.atan2(d.diveDir.x, d.diveDir.z);
-        d.vy = 3.4; d.y = 0; d.state = 'dive'; d.t = 0; d.minDist = 99;
+        d.vy = 1.6; d.y = 0; d.state = 'dive'; d.t = 0; d.minDist = 99;
         d.tele.visible = false;
         sfx.dash();
       }
@@ -1185,14 +1221,15 @@ function updateDefender(d, dt, diff) {
       d.feet.addScaledVector(d.vel, dt);
       d.y += d.vy * dt; d.vy -= GRAV * dt;
       if (d.y <= 0) { d.y = 0; d.vy = 0; }
-      if (d.t > 0.32 && d.y === 0) d.vel.multiplyScalar(Math.exp(-5 * dt));
+      if (d.t > 0.3 && d.y === 0) d.vel.multiplyScalar(Math.exp(-3.2 * dt));
+      if (d.t < 0.5 && Math.random() < 0.6) spawnPart(V3(d.rp.x, 0.4, d.rp.z), { add: true, color: 0xff3b3b, size: 0.9, size1: 0.2, life: 0.25, opacity: 0.35 });
       clampOutside(d);
       // a diving defender who misses can wipe out a teammate
-      if (d.t < 0.6 && Math.hypot(d.vel.x, d.vel.z) > 5) for (const o of defenders) {
+      if (d.t < 0.8 && Math.hypot(d.vel.x, d.vel.z) > 4) for (const o of defenders) {
         if (o === d || o.state === 'fly' || o.state === 'down' || o.state === 'caught' || o.knockCD > 0) continue;
-        if (Math.hypot(o.feet.x - d.feet.x, o.feet.z - d.feet.z) < 0.8) { knock(o, d.vel, 10); d.vel.multiplyScalar(0.5); }
+        if (Math.hypot(o.feet.x - d.feet.x, o.feet.z - d.feet.z) < 0.85) { knock(o, d.vel, 16); d.vel.multiplyScalar(0.55); }
       }
-      const pitch = Math.min(Math.PI / 2, 0.55 + d.t * 6);
+      const pitch = Math.min(Math.PI / 2, 0.8 + d.t * 9);
       d.rp.set(d.feet.x, lerp(HIP - 0.25, 0.2, pitch / (Math.PI / 2)) + d.y, d.feet.z);
       uprightQ(d.yaw, pitch, d.rq);
       d.reach = 1.55;
@@ -1318,10 +1355,9 @@ function angDamp(a, b, l, dt) {
 function doBounce() {
   const b = ball;
   if (b.held || b.shot || b.scoredT > 0) return;
-  if (b.p.y > 1.4) return; // the ball has to be near the floor to be slapped down again
+  if (b.p.y > 0.9) return; // the ball has to be near the floor
   if (!tapped) { tapped = true; $('tapHint').classList.add('hidden'); }
-  b.v.y = 7.8;
-  b.v.z = Math.max(-7.5, Math.min(b.v.z, 0) - 3.4);
+  b.v.y = 9.2;
   b.groundT = 0;
   sfx.bounce(7);
   dustBurst(V3(b.p.x, 0.1, b.p.z), 2, 0.12, 0xddd6c8);
@@ -1349,11 +1385,12 @@ function shoot(da, power) {
   let lat = perfect ? 0 : clamp(da * D * 0.6, -1.8, 1.8);
   let dep = perfect ? 0 : clamp((power - 1) * 1.4, -2, 2);
   const gx = RIM.x + px * lat + dx * dep, gz = RIM.z + pz * lat + dz * dep;
-  const aimY = RIM.y - 0.05;
-  const hx = gx - b.p.x, hz = gz - b.p.z, H = Math.hypot(hx, hz);
-  const T = 0.72 + H * 0.055;
-  b.v.set(hx / T, (aimY - b.p.y + 0.5 * GRAV * T * T) / T, hz / T);
-  b.shot = { t: 0, T, perfect, touched: false, blocked: false };
+  // the ball rockets in a straight line to a point above the rim, then drops
+  const target = V3(gx, RIM.y + 0.75, gz);
+  const H = target.distanceTo(b.p);
+  b.shot = { t: 0, T: H / 24 + 0.5, perfect, touched: false, blocked: false, phase: 'fly', target, speed: 24 };
+  b.v.subVectors(target, b.p).setLength(24);
+  shake(0.2);
   stats.attempts++;
   sfx.dash();
   if (perfect) sparks(b.p, 10, 0xffe27a);
@@ -1376,6 +1413,7 @@ function missed() {
 const camPos = V3(0, 14, 24), camLook = V3(0, 0, 0);
 const _ray = new THREE.Raycaster(), _rd = V3();
 let titleT = 0;
+const cut = { t: 0, pos: V3(), look: V3(), last: -1e9 };
 function updateCamera(dt, rdt) {
   const b = ball.p;
   let want, look;
@@ -1385,12 +1423,22 @@ function updateCamera(dt, rdt) {
     look = V3(0, 1, -2);
     camPos.lerp(want, 1 - Math.exp(-2 * rdt));
     camLook.lerp(look, 1 - Math.exp(-2 * rdt));
+  } else if (cut.t > 0) {
+    cut.t -= rdt;
+    camPos.copy(cut.pos); camLook.copy(cut.look);
+  } else if (shot.mode || ball.shot) {
+    // close-up toward the rim
+    want = _tmp.set(b.x * 0.6 + 2.2, Math.max(4.6, b.y + 3.2), Math.max(b.z + 6.5, RIM.z + 7));
+    look = V3((b.x + RIM.x) / 2, (b.y + RIM.y) / 2, (b.z + RIM.z) / 2);
+    camPos.lerp(want, 1 - Math.exp(-4 * rdt));
+    camLook.lerp(look, 1 - Math.exp(-5 * rdt));
   } else {
-    const oy = portrait ? 10.5 : 7.6, oz = portrait ? 12.5 : 10;
-    want = _tmp.set(b.x * 0.92, oy + b.y * 0.45, b.z + oz);
-    look = V3(b.x * 0.96, b.y * 0.55, b.z - (portrait ? 4.5 : 4));
-    camPos.x = damp(camPos.x, want.x, 6, rdt); camPos.y = damp(camPos.y, want.y, 4, rdt); camPos.z = damp(camPos.z, want.z, 6, rdt);
-    camLook.lerp(look, 1 - Math.exp(-7 * rdt));
+    // high, slightly side-on chase camera looking up the court
+    const oy = portrait ? 15 : 12, oz = portrait ? 12.5 : 10.5, ox = 3.2;
+    want = _tmp.set(b.x * 0.75 + ox, oy, b.z + oz);
+    look = V3(b.x * 0.8 - 0.4, 0, b.z - (portrait ? 6.5 : 5.5));
+    camPos.x = damp(camPos.x, want.x, 4, rdt); camPos.y = damp(camPos.y, want.y, 3, rdt); camPos.z = damp(camPos.z, want.z, 4, rdt);
+    camLook.lerp(look, 1 - Math.exp(-5 * rdt));
   }
   camera.position.copy(camPos);
   if (shakeAmt > 0.001) camera.position.add(V3(rand(-1, 1), rand(-1, 1), rand(-1, 1)).multiplyScalar(shakeAmt * 0.6));
@@ -1400,7 +1448,7 @@ function updateCamera(dt, rdt) {
   camera.fov = damp(camera.fov, fovT, 8, rdt);
   camera.updateProjectionMatrix();
   // fade walls between camera and ball
-  const target = game.state === 'title' ? camLook : b;
+  const target = game.state === 'title' || cut.t > 0 ? camLook : b;
   _rd.subVectors(target, camera.position);
   const far = _rd.length();
   _ray.set(camera.position, _rd.normalize());
@@ -1500,6 +1548,11 @@ function update(dt, rdt) {
   ballMarker.position.set(ball.p.x, 0.03, ball.p.z);
   ballMarker.material.opacity = ball.p.y > 0.6 ? 0.55 : 0;
   ballMarker.scale.setScalar(1 + ball.p.y * 0.08);
+  if (aimRing.visible) {
+    aimRing.position.copy(ball.p);
+    aimRing.quaternion.copy(camera.quaternion);
+    aimRing.scale.setScalar(1 + Math.sin(performance.now() / 90) * 0.12);
+  }
   if (ball.shot || ball.v.length() > 13) {
     for (let i = 0; i < 2; i++) spawnPart(ball.p.clone().add(V3(rand(-0.08, 0.08), rand(-0.08, 0.08), rand(-0.08, 0.08))), { add: true, color: 0xff8a2a, size: 0.55, size1: 0.05, life: 0.35, opacity: 0.8 });
   }
