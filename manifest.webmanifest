@@ -1,0 +1,16 @@
+{
+  "name": "俺ボールシミュレーター",
+  "short_name": "俺ボール",
+  "description": "ボールになってディフェンスをかわし、リングへ飛び込む3Dアクション。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#232a35",
+  "theme_color": "#232a35",
+  "lang": "ja",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

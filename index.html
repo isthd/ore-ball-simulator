@@ -7,9 +7,14 @@
 <meta name="theme-color" content="#232a35">
 <title>俺ボールシミュレーター</title>
 <meta name="description" content="ボールになってディフェンスをかわし、リングへ飛び込む3Dアクション。">
-<link rel="stylesheet" href="style.css?v=23">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="俺ボール">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css?v=26">
 <script type="importmap">
-{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+{ "imports": { "three": "./vendor/three.module.min.js" } }
 </script>
 </head>
 <body>
@@ -42,6 +47,10 @@
       <li>ボールの輪郭が<b>緑</b>になったらタップでシュート</li>
       <li>赤い矢印はディフェンスが滑り込んでくる合図。跳んでかわせ</li>
     </ul>
+    <div id="levels" role="group" aria-label="ディフェンスの強さ">
+      <span>ディフェンスの強さ</span>
+      <button data-lv="easy">やさしい</button><button data-lv="normal">ふつう</button><button data-lv="hard">つよい</button>
+    </div>
     <button id="startBtn" class="big">スタート</button>
     <p class="small">PC: Space / クリックで跳ねる ・ 矢印キー / WASD で移動 ・ P で一時停止</p>
   </div>
@@ -55,6 +64,9 @@
   </div>
 </div>
 
-<script type="module" src="main.js?v=23"></script>
+<script type="module" src="main.js?v=26"></script>
+<script>
+if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+</script>
 </body>
 </html>

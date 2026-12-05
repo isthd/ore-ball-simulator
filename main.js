@@ -29,7 +29,25 @@ const BIG_V = 12.6;          // bounce in the green area (~5.4m)
 const SHOOT_Y = 3.5;         // the outline turns green above this height
 const HIP = 0.95;
 const SLOTS = [[-3.6, -0.6], [0, 0.5], [3.6, -0.6], [-3.9, -4.2], [3.9, -4.2], [0, -6.6]];
-const START_DEF = 3;
+// defender strength per difficulty; it also creeps up with every goal
+const LEVELS = {
+  easy:   { name: 'やさしい', windup: 0.9,  slide: 0.72, range: 6.0, busy: 1, cool: [2.2, 3.2], lead: 0.35, start: 2, max: 3, hit: 0.28, ramp: 0.8 },
+  normal: { name: 'ふつう',   windup: 0.76, slide: 0.64, range: 7.0, busy: 2, cool: [1.6, 2.5], lead: 0.55, start: 3, max: 5, hit: 0.31, ramp: 1 },
+  hard:   { name: 'つよい',   windup: 0.56, slide: 0.56, range: 8.0, busy: 2, cool: [1.0, 1.7], lead: 0.9,  start: 4, max: 6, hit: 0.37, ramp: 0.6 },
+};
+let level = LEVELS[localStorage.getItem('oreball-level')] ? localStorage.getItem('oreball-level') : 'normal';
+function dif() {
+  const L = LEVELS[level], g = Math.min(8, Math.floor(game.me / 2)) * L.ramp;
+  return {
+    windup: L.windup * Math.max(0.72, 1 - g * 0.035),
+    slide: L.slide * Math.max(0.85, 1 - g * 0.02),
+    range: L.range + Math.min(1.2, g * 0.15),
+    busy: Math.min(3, L.busy + (g >= 4 ? 1 : 0)),
+    cool: L.cool.map((c) => c * Math.max(0.65, 1 - g * 0.045)),
+    lead: Math.min(1, L.lead + g * 0.05),
+    hit: L.hit, start: L.start, max: L.max,
+  };
+}
 
 // ---------- renderer / scene ----------
 const canvas = $('c');
@@ -55,12 +73,12 @@ sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 
-let portrait = false;
+let portrait = 0; // 0 = landscape tablet framing, 1 = tall phone framing
 function resize() {
   const w = innerWidth, h = innerHeight, a = w / h;
   renderer.setSize(w, h, false);
   camera.aspect = a;
-  portrait = a < 0.9;
+  portrait = clamp((1.0 - a) / 0.5, 0, 1);
   // keep roughly the same court width on screen as a landscape tablet
   camera.fov = clamp(2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(37.5)) / a)), 50, 78);
   camera.updateProjectionMatrix();
@@ -580,8 +598,12 @@ function resetBall() {
   b.p.copy(START); b.prev.copy(START); b.v.set(0, 0, 0);
   b.green = false; b.shot = null; b.scoredT = 0; b.lostT = 0; b.slam = false;
 }
+function setDefenders(n) {
+  while (defenders.length > n) { const d = defenders.pop(); scene.remove(d.root); scene.remove(d.arrow.g); }
+  while (defenders.length < n) defenders.push(new Defender(defenders.length));
+}
 function newRound(addDef) {
-  if (addDef && defenders.length < SLOTS.length) defenders.push(new Defender(defenders.length));
+  if (addDef) setDefenders(Math.min(dif().max, defenders.length + 1));
   resetBall();
   formation();
   snapCamera();
@@ -589,7 +611,7 @@ function newRound(addDef) {
 function startGame() {
   sfx.init();
   game.state = 'play'; game.me = 0; game.op = 0; game.paused = false;
-  while (defenders.length > START_DEF) { const d = defenders.pop(); scene.remove(d.root); scene.remove(d.arrow.g); }
+  setDefenders(dif().start);
   newRound(false);
   updateHUD();
   $('title').classList.add('hidden');
@@ -699,6 +721,13 @@ addEventListener('keydown', (e) => {
   else if (k === 'r' && game.state === 'play' && !game.paused) { resetBall(); snapCamera(); }
 });
 $('startBtn').addEventListener('click', startGame);
+function showLevel() {
+  for (const el of document.querySelectorAll('#levels button')) el.classList.toggle('on', el.dataset.lv === level);
+}
+for (const el of document.querySelectorAll('#levels button')) {
+  el.addEventListener('click', () => { level = el.dataset.lv; localStorage.setItem('oreball-level', level); showLevel(); });
+}
+showLevel();
 $('pauseBtn').addEventListener('click', togglePause);
 $('resumeBtn').addEventListener('click', togglePause);
 $('quitBtn').addEventListener('click', toTitle);
@@ -818,7 +847,7 @@ function ballStep(dt) {
       const dist = _cp.distanceTo(b.p);
       if (d.state === 'dive') {
         d.minDist = Math.min(d.minDist, Math.hypot(b.p.x - _cp.x, b.p.z - _cp.z));
-        if (dist < 0.36 + BALL_R && game.state === 'play') { d.hit = true; stolen(d); return; }
+        if (dist < dif().hit + BALL_R && game.state === 'play') { d.hit = true; stolen(d); return; }
       }
       continue;
     }
@@ -846,10 +875,10 @@ function angDamp(a, b, l, dt) {
   d = Math.atan2(Math.sin(d), Math.cos(d));
   return a + d * (1 - Math.exp(-l * dt));
 }
-const WINDUP = 0.6, SLIDE = 0.62;
 const _gq = new THREE.Quaternion();
-function updateDefender(d, dt) {
+function updateDefender(d, dt, D) {
   d.t += dt;
+  const WINDUP = D.windup, SLIDE = D.slide;
   const b = ball.p;
   const toBx = b.x - d.feet.x, toBz = b.z - d.feet.z;
   const distB = Math.hypot(toBx, toBz);
@@ -882,7 +911,7 @@ function updateDefender(d, dt) {
       setLimbs(d, dt, { aLx: -0.3 - sw * 0.4, aRx: -0.3 + sw * 0.4, aLz: -1.05, aRz: 1.05, lLx: -0.35 + sw * 0.6, lRx: -0.35 - sw * 0.6 });
       let busy = 0;
       for (const o of defenders) if (o.state === 'windup' || o.state === 'dive') busy++;
-      if (d.state === 'guard' && active && d.cool <= 0 && busy < 2 && distB < 7.2 && distB > 1.2 && b.z > d.feet.z - 1.5) {
+      if (d.state === 'guard' && active && d.cool <= 0 && busy < D.busy && distB < D.range && distB > 1.2 && b.z > d.feet.z - 1.5) {
         d.state = 'windup'; d.t = 0; d.minDist = 99; d.hit = false;
       }
       break;
@@ -892,7 +921,7 @@ function updateDefender(d, dt) {
       d.feet.addScaledVector(d.vel, dt);
       if (d.t < WINDUP - 0.18) {
         // aim where the ball will be
-        const look = clamp(WINDUP - d.t + 0.25, 0, 0.8);
+        const look = clamp(WINDUP - d.t + 0.25, 0, 0.8) * D.lead;
         const lx = clamp(b.x + ball.v.x * look, -HW, HW), lz = b.z + clamp(ball.v.z * look, -4, 4);
         const ax = lx - d.feet.x, az = lz - d.feet.z, al = Math.hypot(ax, az) || 1;
         d.dir.set(ax / al, 0, az / al);
@@ -939,7 +968,7 @@ function updateDefender(d, dt) {
       d.rq.slerpQuaternions(d.startQ, uprightQ(d.yaw, 0.18, _gq), e);
       d.rp.y = lerp(d.startY, HIP - 0.16, e);
       setLimbs(d, dt, { aLx: -0.3, aLz: -0.9, lLx: -0.8 + e * 0.5, lRx: -0.3 });
-      if (k >= 1) { d.state = 'return'; d.t = 0; d.cool = rand(1.2, 2.2); }
+      if (k >= 1) { d.state = 'return'; d.t = 0; d.cool = rand(D.cool[0], D.cool[1]); }
       break;
     }
   }
@@ -963,15 +992,15 @@ function camTarget(outPos, outLook) {
     outLook.set(b.x * 0.12, 3.9, RIM.z);
     return 3;
   }
-  const back = portrait ? 8.5 : 6.0, h = portrait ? 7.2 : 5.75;
+  const back = lerp(6.0, 8.5, portrait), h = lerp(5.75, 7.2, portrait);
   const z = camPos.z || b.z + back;
   outPos.set(b.x * 0.55, h, b.z + back);
-  outLook.set(b.x * 0.3, 0, Math.max(z - (portrait ? 15 : 16.7), RIM.z - 1.6));
+  outLook.set(b.x * 0.3, 0, Math.max(z - lerp(16.7, 15, portrait), RIM.z - 1.6));
   return 2.6;
 }
 function snapCamera() {
   camTarget(camPos, camLook);
-  camPos.z = ball.p.z + (portrait ? 8.5 : 6.0);
+  camPos.z = ball.p.z + lerp(6.0, 8.5, portrait);
   camTarget(camPos, camLook);
   camera.position.copy(camPos);
   camera.lookAt(camLook);
@@ -995,13 +1024,15 @@ function step(dt) {
   // idle dribble on the title screen
   if (game.state === 'title' && b.p.y <= BALL_R + 0.001 && b.v.y === 0) b.v.y = 6;
   ballStep(dt);
-  for (const d of defenders) updateDefender(d, dt);
+  const D = dif();
+  for (const d of defenders) updateDefender(d, dt, D);
   if (b.scoredT > 0) { b.scoredT -= dt; if (b.scoredT <= 0) newRound(true); }
   if (b.lostT > 0) { b.lostT -= dt; if (b.lostT <= 0) newRound(false); }
   updateParts(dt);
   for (const n of nets) updateNet(n, dt);
 }
 
+const guideEl = $('guide');
 let last = performance.now(), acc = 0;
 function frame(now) {
   requestAnimationFrame(frame);
@@ -1038,12 +1069,22 @@ function frame(now) {
   game.excite = Math.max(0, game.excite - rdt * 0.5);
   updateCrowd(rdt, game.excite);
   updateCamera(rdt);
+  if (!guideEl.classList.contains('hidden')) {
+    // keep the how-to box just above the ball
+    _t.copy(ball.p).project(camera);
+    const by = (1 - _t.y) / 2 * innerHeight;
+    guideEl.style.bottom = `${Math.max(8, innerHeight - by + BALL_R * 120 + 14)}px`;
+  }
   renderer.render(scene, camera);
 }
 
-for (let i = 0; i < START_DEF; i++) defenders.push(new Defender(i));
+setDefenders(dif().start);
 newRound(false);
 requestAnimationFrame(frame);
 
 // debug hook
-window.__ore = { game, ball, defenders, camera, startGame, tap, dash, shoot, canShoot, inGreen };
+window.__ore = {
+  game, ball, defenders, camera, startGame, tap, dash, shoot, canShoot, inGreen,
+  setLevel(l) { level = l; }, setDefenders,
+  sim(sec, cb) { for (let i = 0; i < sec / STEP; i++) { if (cb && cb() === false) break; step(STEP); } },
+};
