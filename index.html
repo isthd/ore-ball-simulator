@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#11161d">
+<meta name="theme-color" content="#232a35">
 <title>俺ボールシミュレーター</title>
-<meta name="description" content="ボールになってディフェンスをかわし、壁をぶち破り、リングへ飛び込む3Dアクション。">
-<link rel="stylesheet" href="style.css?v=21">
+<meta name="description" content="ボールになってディフェンスをかわし、リングへ飛び込む3Dアクション。">
+<link rel="stylesheet" href="style.css?v=22">
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
 </script>
@@ -17,33 +17,33 @@
 
 <div id="hud" class="hidden">
   <div id="board">
-    <span class="tm me">俺</span><span id="sMe" class="sc">0</span>
-    <span id="clock">1:30</span>
-    <span id="sOp" class="sc">0</span><span class="tm op">DEF</span>
+    <span class="tm me">俺</span><span id="sMe" class="sc">0</span><span id="sOp" class="sc">0</span><span class="tm op">DEF</span>
   </div>
   <button id="pauseBtn" aria-label="一時停止">❚❚</button>
-  <button id="resetBtn" aria-label="ボールを戻す">↺</button>
 </div>
 
 <div id="popups"></div>
-<div id="joy"><div id="knob"></div></div>
 
-<div id="tapHint" class="hint hidden">タップでバウンド！<small>押したまま左右になぞって移動</small></div>
-<div id="shotHint" class="hint shot hidden"><span class="arrow">↑</span>リングへスワイプ！<small>向きと長さで入るかが決まる</small></div>
-<div id="keys" class="hidden">クリック / Space: バウンド ・ ドラッグ左右 / A D: 移動 ・ 上へドラッグ: シュート（↑キーでも可）・ R: 戻す ・ P: 一時停止</div>
+<div id="guide" class="hidden">
+  画面に触れると跳ねます<br>
+  空中で画面に触れた瞬間、その指を離さず素早くスワイプすると移動できます<br>
+  相手ゴール前の緑のエリアで跳ねると、大きくバウンドします<br>
+  ボールの輪郭が緑に変わったら、タップでシュート
+</div>
 
 <div id="title" class="ov">
   <div class="card">
     <div class="logo"><span class="ballicon"></span>俺ボール<br>シミュレーター</div>
-    <p class="lead">ボールになって、ディフェンスをかわしてゴールへ飛び込め。</p>
+    <p class="lead">ボールになって、ディフェンスをかわしてゴールへ。</p>
     <ul class="rules">
-      <li><b>タップ</b>でドリブル。タップし続けるほど高くバウンドする</li>
-      <li>指を<b>左右</b>に動かすとボールが左右に動く（PCはドラッグ / A・D）</li>
-      <li>赤く光ったディフェンスが飛び込んでくる。跳んでかわせ</li>
-      <li>3Pラインの内側でスローモーション。リングへ<b>スワイプ</b>でシュート</li>
+      <li>画面に<b>触れる</b>とボールが跳ねる</li>
+      <li>空中で触れた瞬間、指を離さず素早く<b>スワイプ</b>するとその方向へ移動</li>
+      <li>相手ゴール前の<b>緑のエリア</b>で跳ねると大きくバウンド</li>
+      <li>ボールの輪郭が<b>緑</b>になったらタップでシュート</li>
+      <li>赤い矢印はディフェンスが滑り込んでくる合図。跳んでかわせ</li>
     </ul>
     <button id="startBtn" class="big">スタート</button>
-    <p id="best" class="small"></p>
+    <p class="small">PC: Space / クリックで跳ねる ・ 矢印キー / WASD で移動 ・ P で一時停止</p>
   </div>
 </div>
 
@@ -55,17 +55,6 @@
   </div>
 </div>
 
-<div id="over" class="ov hidden">
-  <div class="card">
-    <div class="h" id="resTitle">試合終了</div>
-    <div class="final"><span class="tm me">俺</span><b id="fMe">0</b><span>-</span><b id="fOp">0</b><span class="tm op">DEF</span></div>
-    <ul id="stats" class="stats"></ul>
-    <p id="newBest" class="small"></p>
-    <button id="againBtn" class="big">もう一回</button>
-    <button id="titleBtn" class="sub">タイトルへ</button>
-  </div>
-</div>
-
-<script type="module" src="main.js?v=21"></script>
+<script type="module" src="main.js?v=22"></script>
 </body>
 </html>
