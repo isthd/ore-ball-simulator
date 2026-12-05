@@ -13,16 +13,19 @@ const damp = (a, b, l, dt) => lerp(a, b, 1 - Math.exp(-l * dt));
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
 // ---------- world constants ----------
-const GRAV = 20;
-const BALL_R = 0.24;
+const GRAV = 15.5;           // measured from the video (rise to the top in 0.58s)
+const BALL_R = 0.23;
 const HW = 7.5, HL = 14;                       // court half width / half length
 const RIM = { x: 0, y: 3.05, z: -12.3, r: 0.45, tube: 0.035 };
 const NEAR = { x: 0, y: 3.05, z: 12.3, r: 0.45, tube: 0.035 };
 const START = V3(0, BALL_R, 11.7);
 const BOUND = { x: 9.2, z0: -15.4, z1: 15.6 };
-const JUMP_V = 8.6;          // tap bounce
-const DASH_V = 11;           // swipe move speed
-const BIG_V = 15.5;          // bounce in the green area
+const SLAM_V = 45;           // a tap drives the ball straight into the floor
+const TAP_MIN = 5.6;         // rebound when tapped from rest (~1.2m)
+const TAP_MAX = 9.0;         // full rebound (~2.9m)
+const REST_E = 0.55;         // untouched bounces die out quickly
+const DASH_V = 7.2;          // swipe move speed
+const BIG_V = 12.6;          // bounce in the green area (~5.4m)
 const SHOOT_Y = 3.5;         // the outline turns green above this height
 const HIP = 0.95;
 const SLOTS = [[-3.6, -0.6], [0, 0.5], [3.6, -0.6], [-3.9, -4.2], [3.9, -4.2], [0, -6.6]];
@@ -575,7 +578,7 @@ function formation() {
 function resetBall() {
   const b = ball;
   b.p.copy(START); b.prev.copy(START); b.v.set(0, 0, 0);
-  b.green = false; b.shot = null; b.scoredT = 0; b.lostT = 0;
+  b.green = false; b.shot = null; b.scoredT = 0; b.lostT = 0; b.slam = false;
 }
 function newRound(addDef) {
   if (addDef && defenders.length < SLOTS.length) defenders.push(new Defender(defenders.length));
@@ -616,10 +619,12 @@ function tap() {
   if (!game.guided) { game.guided = true; $('guide').classList.add('hidden'); }
   if (b.scoredT > 0 || b.lostT > 0 || b.shot) return;
   if (canShoot()) { shoot(); return; }
-  if (b.p.y < 1.0) {
-    b.v.y = Math.max(b.v.y, JUMP_V);
-    sfx.bounce(6);
-  }
+  if (b.slam) return;
+  // slam it down: the harder it was already moving, the higher it comes back (capped)
+  const E = b.v.y * b.v.y + 2 * GRAV * Math.max(0, b.p.y - BALL_R);
+  b.slamV = Math.min(TAP_MAX, Math.sqrt(TAP_MIN * TAP_MIN + 1.6 * E));
+  b.slam = true;
+  b.v.y = -SLAM_V;
 }
 function dash(dx, dz) {
   const b = ball;
@@ -627,12 +632,12 @@ function dash(dx, dz) {
   const l = Math.hypot(dx, dz) || 1;
   b.v.x = (dx / l) * DASH_V;
   b.v.z = (dz / l) * DASH_V;
-  if (!b.green) b.v.y = Math.max(b.v.y, 2.5);
   sfx.dash();
 }
 function shoot() {
   const b = ball;
   b.shot = { phase: 'fly', target: V3(RIM.x, RIM.y + 0.45, RIM.z) };
+  b.slam = false;
   b.green = false;
   sfx.shoot();
 }
@@ -653,7 +658,7 @@ function scored() {
 }
 function stolen(d) {
   const b = ball;
-  b.lostT = 1.1; b.green = false; b.shot = null;
+  b.lostT = 1.1; b.green = false; b.shot = null; b.slam = false;
   b.v.set(d.dir.x * 7, 4.5, d.dir.z * 7);
   game.op += 2;
   sfx.whistle();
@@ -686,10 +691,10 @@ addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const k = e.key.toLowerCase();
   if (k === ' ') { e.preventDefault(); sfx.init(); tap(); }
-  else if (k === 'arrowup' || k === 'w') dash(0, -1);
-  else if (k === 'arrowdown' || k === 's') dash(0, 1);
-  else if (k === 'arrowleft' || k === 'a') dash(-1, 0);
-  else if (k === 'arrowright' || k === 'd') dash(1, 0);
+  else if (k === 'arrowup' || k === 'w') { tap(); dash(0, -1); }
+  else if (k === 'arrowdown' || k === 's') { tap(); dash(0, 1); }
+  else if (k === 'arrowleft' || k === 'a') { tap(); dash(-1, 0); }
+  else if (k === 'arrowright' || k === 'd') { tap(); dash(1, 0); }
   else if (k === 'p' || k === 'escape') togglePause();
   else if (k === 'r' && game.state === 'play' && !game.paused) { resetBall(); snapCamera(); }
 });
@@ -745,8 +750,8 @@ function ballStep(dt) {
     if (rem.length() < sp * dt * 1.2) { b.p.copy(b.shot.target); b.shot.phase = 'drop'; b.v.set(0, -4, 0); }
     else b.v.copy(rem.setLength(sp));
   } else {
-    b.v.y -= GRAV * dt;
-    const drag = Math.exp(-0.25 * dt);
+    if (!b.slam) b.v.y -= GRAV * dt;
+    const drag = Math.exp(-0.12 * dt);
     b.v.x *= drag; b.v.z *= drag;
   }
   b.prev.copy(b.p);
@@ -769,11 +774,17 @@ function ballStep(dt) {
         b.v.z = clamp((az - b.p.z) / T, -9, 9);
         b.green = true;
         sfx.bounce(14);
+      } else if (b.slam) {
+        b.green = false;
+        b.v.y = b.slamV;
+        sfx.bounce(12);
+        b.v.x *= 0.92; b.v.z *= 0.92;
       } else {
         b.green = false;
-        if (iv > 1.2) { b.v.y = iv * 0.62; sfx.bounce(iv); b.v.x *= 0.85; b.v.z *= 0.85; }
+        if (iv > 1.0) { b.v.y = iv * REST_E; sfx.bounce(iv); b.v.x *= 0.8; b.v.z *= 0.8; }
         else b.v.y = 0;
       }
+      b.slam = false;
     }
     if (b.v.y === 0) { const f = Math.exp(-2.2 * dt); b.v.x *= f; b.v.z *= f; }
   }
@@ -820,7 +831,12 @@ function ballStep(dt) {
     _n.multiplyScalar(1 / l);
     b.p.addScaledVector(_n, 0.32 + BALL_R - l);
     const vn = b.v.dot(_n);
-    if (vn < 0) b.v.addScaledVector(_n, -1.4 * vn);
+    if (vn < 0) {
+      b.v.addScaledVector(_n, -1.4 * vn);
+      if (b.slam) { b.slam = false; }
+      const sp = b.v.length();
+      if (sp > 6) b.v.multiplyScalar(6 / sp); // a body soaks up the hit
+    }
   }
 }
 
@@ -949,7 +965,7 @@ function camTarget(outPos, outLook) {
   }
   const back = portrait ? 8.5 : 6.0, h = portrait ? 7.2 : 5.75;
   const z = camPos.z || b.z + back;
-  outPos.set(b.x * 0.55, h + Math.max(0, b.y - 1.4) * 0.25, b.z + back);
+  outPos.set(b.x * 0.55, h, b.z + back);
   outLook.set(b.x * 0.3, 0, Math.max(z - (portrait ? 15 : 16.7), RIM.z - 1.6));
   return 2.6;
 }
@@ -977,7 +993,7 @@ const STEP = 1 / 120;
 function step(dt) {
   const b = ball;
   // idle dribble on the title screen
-  if (game.state === 'title' && b.p.y <= BALL_R + 0.001 && b.v.y === 0) b.v.y = 6.5;
+  if (game.state === 'title' && b.p.y <= BALL_R + 0.001 && b.v.y === 0) b.v.y = 6;
   ballStep(dt);
   for (const d of defenders) updateDefender(d, dt);
   if (b.scoredT > 0) { b.scoredT -= dt; if (b.scoredT <= 0) newRound(true); }
