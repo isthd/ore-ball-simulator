@@ -31,21 +31,21 @@ const HIP = 0.95;
 const SLOTS = [[-3.6, -0.6], [0, 0.5], [3.6, -0.6], [-3.9, -4.2], [3.9, -4.2], [0, -6.6]];
 // defender strength per difficulty; it also creeps up with every goal
 const LEVELS = {
-  easy:   { name: 'やさしい', windup: 0.9,  slide: 0.72, range: 6.0, busy: 1, cool: [2.2, 3.2], lead: 0.35, start: 2, max: 3, hit: 0.28, ramp: 0.8 },
-  normal: { name: 'ふつう',   windup: 0.76, slide: 0.64, range: 7.0, busy: 2, cool: [1.6, 2.5], lead: 0.55, start: 3, max: 5, hit: 0.31, ramp: 1 },
-  hard:   { name: 'つよい',   windup: 0.56, slide: 0.56, range: 8.0, busy: 2, cool: [1.0, 1.7], lead: 0.9,  start: 4, max: 6, hit: 0.37, ramp: 0.6 },
+  easy:   { name: 'やさしい', windup: 0.85, speed: 12, range: 5.6, busy: 1, gap: 0.8, reach: 3.6, cool: [2.2, 3.2], lead: 0.35, start: 2, max: 3, hit: 0.28, ramp: 0.8 },
+  normal: { name: 'ふつう',   windup: 0.66, speed: 14, range: 6.3, busy: 3, gap: 0.55, reach: 4.0, cool: [1.6, 2.5], lead: 0.5, start: 3, max: 5, hit: 0.29, ramp: 0.8 },
+  hard:   { name: 'つよい',   windup: 0.52, speed: 15, range: 7.0, busy: 3, gap: 0.45, reach: 4.4, cool: [1.1, 1.8], lead: 0.75, start: 4, max: 6, hit: 0.31, ramp: 0.6 },
 };
 let level = LEVELS[localStorage.getItem('oreball-level')] ? localStorage.getItem('oreball-level') : 'normal';
 function dif() {
   const L = LEVELS[level], g = Math.min(8, Math.floor(game.me / 2)) * L.ramp;
   return {
     windup: L.windup * Math.max(0.72, 1 - g * 0.035),
-    slide: L.slide * Math.max(0.85, 1 - g * 0.02),
+    speed: L.speed * Math.min(1.15, 1 + g * 0.02),
     range: L.range + Math.min(1.2, g * 0.15),
     busy: Math.min(3, L.busy + (g >= 4 ? 1 : 0)),
     cool: L.cool.map((c) => c * Math.max(0.65, 1 - g * 0.045)),
     lead: Math.min(1, L.lead + g * 0.05),
-    hit: L.hit, start: L.start, max: L.max,
+    hit: L.hit, start: L.start, max: L.max, reach: L.reach + Math.min(0.8, g * 0.1), gap: L.gap * Math.max(0.7, 1 - g * 0.04),
   };
 }
 
@@ -442,7 +442,7 @@ function uprightQ(yaw, pitch = 0, out = new THREE.Quaternion()) { return out.set
 class Defender {
   constructor(i) {
     this.i = i;
-    this.home = V3(); this.feet = V3(); this.vel = V3(); this.yaw = 0;
+    this.home = V3(); this.wStart = V3(); this.feet = V3(); this.vel = V3(); this.yaw = 0;
     this.rp = V3(); this.rq = new THREE.Quaternion();
     this.state = 'guard'; this.t = 0; this.cool = rand(0.2, 1.0);
     this.dir = V3(0, 0, 1); this.len = 5; this.minDist = 99; this.hit = false;
@@ -479,7 +479,7 @@ class Defender {
   }
   place(x, z) {
     this.home.set(x, 0, z);
-    this.feet.set(x, 0, z); this.vel.set(0, 0, 0); this.state = 'guard'; this.t = 0;
+    this.feet.set(x, 0, z); this.vel.set(0, 0, 0); this.state = 'guard'; this.t = 0; this.y = 0; this.start = null;
     this.yaw = 0; this.cool = rand(0.2, 1.0); this.arrowOp = 0;
     this.rp.set(x, HIP - 0.12, z); uprightQ(this.yaw, 0.15, this.rq);
   }
@@ -603,6 +603,7 @@ function setDefenders(n) {
   while (defenders.length < n) defenders.push(new Defender(defenders.length));
 }
 function newRound(addDef) {
+  nextWindup = simClock + 0.3;
   if (addDef) setDefenders(Math.min(dif().max, defenders.length + 1));
   resetBall();
   formation();
@@ -841,8 +842,8 @@ function ballStep(dt) {
   for (const d of defenders) {
     if (d.state === 'dive' || d.state === 'down') {
       // sliding body: from the shoulders back to the feet out front
-      _sa.set(d.feet.x - d.dir.x * 0.5, 0.55, d.feet.z - d.dir.z * 0.5);
-      _sb.set(d.feet.x + d.dir.x * 1.05, 0.2, d.feet.z + d.dir.z * 1.05);
+      _sa.set(d.feet.x - d.dir.x * 0.5, 0.5 + d.y, d.feet.z - d.dir.z * 0.5);
+      _sb.set(d.feet.x + d.dir.x * 1.05, 0.25 + d.y, d.feet.z + d.dir.z * 1.05);
       closestOnSeg(b.p, _sa, _sb, _cp);
       const dist = _cp.distanceTo(b.p);
       if (d.state === 'dive') {
@@ -876,9 +877,10 @@ function angDamp(a, b, l, dt) {
   return a + d * (1 - Math.exp(-l * dt));
 }
 const _gq = new THREE.Quaternion();
+let simClock = 0, nextWindup = 0; // defenders start their telegraphs one after another
 function updateDefender(d, dt, D) {
   d.t += dt;
-  const WINDUP = D.windup, SLIDE = D.slide;
+  const WINDUP = D.windup;
   const b = ball.p;
   const toBx = b.x - d.feet.x, toBz = b.z - d.feet.z;
   const distB = Math.hypot(toBx, toBz);
@@ -911,63 +913,83 @@ function updateDefender(d, dt, D) {
       setLimbs(d, dt, { aLx: -0.3 - sw * 0.4, aRx: -0.3 + sw * 0.4, aLz: -1.05, aRz: 1.05, lLx: -0.35 + sw * 0.6, lRx: -0.35 - sw * 0.6 });
       let busy = 0;
       for (const o of defenders) if (o.state === 'windup' || o.state === 'dive') busy++;
-      if (d.state === 'guard' && active && d.cool <= 0 && busy < D.busy && distB < D.range && distB > 1.2 && b.z > d.feet.z - 1.5) {
-        d.state = 'windup'; d.t = 0; d.minDist = 99; d.hit = false;
+      if (d.state === 'guard' && active && d.cool <= 0 && busy < D.busy && simClock >= nextWindup && distB < D.range && distB > 1.2 && b.z > d.feet.z - 1.5) {
+        d.state = 'windup'; d.t = 0; d.minDist = 99; d.hit = false; d.commit = 0; d.wStart.copy(d.feet);
+        nextWindup = simClock + D.gap;
       }
       break;
     }
     case 'windup': {
-      d.vel.multiplyScalar(Math.exp(-10 * dt));
-      d.feet.addScaledVector(d.vel, dt);
-      if (d.t < WINDUP - 0.18) {
-        // aim where the ball will be
-        const look = clamp(WINDUP - d.t + 0.25, 0, 0.8) * D.lead;
+      // the arrow keeps tracking the ball while he creeps toward it in a low crouch
+      // dive once the telegraph has shown long enough and the ball is in reach (or he gets impatient)
+      const reach = distB < D.reach || d.t > WINDUP + 0.7;
+      if (!d.commit && d.t >= WINDUP && reach) d.commit = d.t;
+      if (!d.commit || d.t - d.commit < 0.05) {
+        const look = clamp(0.35, 0, 0.8) * D.lead;
         const lx = clamp(b.x + ball.v.x * look, -HW, HW), lz = b.z + clamp(ball.v.z * look, -4, 4);
         const ax = lx - d.feet.x, az = lz - d.feet.z, al = Math.hypot(ax, az) || 1;
         d.dir.set(ax / al, 0, az / al);
-        d.len = clamp(al + 1.4, 3.5, 7);
+        d.len = clamp(al + 1.5, 4, 7);
       }
+      const creep = distB > 3.5 && !d.commit && Math.hypot(d.feet.x - d.wStart.x, d.feet.z - d.wStart.z) < 1.6 ? 2.0 : 0;
+      d.vel.x = damp(d.vel.x, d.dir.x * creep, 10, dt);
+      d.vel.z = damp(d.vel.z, d.dir.z * creep, 10, dt);
+      d.feet.addScaledVector(d.vel, dt);
       d.yaw = angDamp(d.yaw, Math.atan2(d.dir.x, d.dir.z), 14, dt);
       const k = clamp(d.t / WINDUP, 0, 1);
-      d.rp.set(d.feet.x, HIP - 0.18 - 0.14 * k, d.feet.z);
-      uprightQ(d.yaw, 0.25 + 0.3 * k, d.rq);
-      setLimbs(d, dt, { aLx: 0.5, aLz: -0.6, lLx: -0.6, lRx: 0.3 });
+      d.phase += Math.hypot(d.vel.x, d.vel.z) * dt * 3.5;
+      const sw = Math.sin(d.phase) * clamp(creep, 0, 1);
+      d.rp.set(d.feet.x, HIP - 0.24 - 0.1 * k, d.feet.z);
+      uprightQ(d.yaw, 0.3 + 0.15 * k, d.rq);
+      setLimbs(d, dt, { aLx: -0.5, aRx: -0.5, aLz: -0.95, aRz: 0.95, lLx: -0.75 + sw * 0.5, lRx: -0.3 - sw * 0.5 });
       d.arrowOp = damp(d.arrowOp, 0.6, 14, dt);
-      lit = true;
+      lit = d.t > WINDUP - 0.3;
       if (!active) { d.state = 'guard'; d.cool = rand(0.6, 1.2); break; }
-      if (d.t >= WINDUP) { d.state = 'dive'; d.t = 0; d.start = d.feet.clone(); d.yaw = Math.atan2(d.dir.x, d.dir.z); sfx.slide(); }
+      if (d.commit && d.t - d.commit >= 0.12) {
+        d.state = 'dive'; d.t = 0; d.start = d.feet.clone(); d.yaw = Math.atan2(d.dir.x, d.dir.z);
+        d.vel.set(d.dir.x * D.speed, 0, d.dir.z * D.speed);
+        d.y = 0; d.vy = 2.4; d.air = true;
+        sfx.slide();
+      }
       break;
     }
     case 'dive': {
-      // feet-first slide along the arrow
-      const k = clamp(d.t / SLIDE, 0, 1), e = 1 - (1 - k) * (1 - k);
-      d.feet.copy(d.start).addScaledVector(d.dir, d.len * e);
+      // jump feet-first, land on the back and keep sliding past the arrow
+      d.feet.addScaledVector(d.vel, dt);
+      d.y += d.vy * dt; d.vy -= 20 * dt;
+      if (d.y <= 0) { d.y = 0; d.vy = 0; d.air = false; }
+      if (!d.air) d.vel.multiplyScalar(Math.exp(-4.6 * dt));
       d.feet.x = clamp(d.feet.x, -BOUND.x, BOUND.x);
-      const lean = Math.min(1, d.t / 0.12);
-      d.rp.set(d.feet.x, lerp(HIP - 0.3, 0.42, lean), d.feet.z);
-      uprightQ(d.yaw, -1.1 * lean, d.rq);
-      setLimbs(d, dt, { aLx: 0.6, aRx: -0.4, aLz: -1.3, aRz: 1.1, lLx: -0.5, lRx: 0.7 }, 24);
-      d.arrowOp = k < 0.6 ? 0.6 : damp(d.arrowOp, 0, 6, dt);
-      lit = k < 0.9;
-      if (k < 0.7 && Math.random() < 0.5) spawnPart(V3(d.feet.x, 0.12, d.feet.z), { color: 0xc9bfae, size: 0.35, size1: 0.9, life: 0.4, opacity: 0.35 });
-      if (d.t >= SLIDE) {
+      d.feet.z = clamp(d.feet.z, BOUND.z0, BOUND.z1);
+      const sp = Math.hypot(d.vel.x, d.vel.z);
+      const e = Math.min(1, d.t / 0.2), ee = e * e * (3 - 2 * e);
+      d.rp.set(d.feet.x - d.dir.x * 0.35 * ee, lerp(HIP - 0.34, 0.3, ee) + d.y, d.feet.z - d.dir.z * 0.35 * ee);
+      uprightQ(d.yaw, lerp(0.45, -1.48, ee), d.rq);
+      setLimbs(d, dt, { aLx: -0.9, aRx: -2.4, aLz: -1.25, aRz: 0.9, lLx: -0.35, lRx: -1.0 }, 26);
+      d.arrowOp = d.t < 0.35 ? 0.6 : damp(d.arrowOp, 0, 6, dt);
+      lit = sp > 3;
+      if (sp > 4 && Math.random() < 0.8) {
+        spawnPart(V3(d.feet.x + d.dir.x * 0.7 + rand(-0.15, 0.15), 0.18 + d.y, d.feet.z + d.dir.z * 0.7 + rand(-0.15, 0.15)),
+          { add: true, color: Math.random() < 0.5 ? 0xff6a2a : 0xff3a2a, size: 0.42, size1: 0.12, life: 0.28, opacity: 0.8 });
+      }
+      if (!d.air && sp < 1.2) {
         if (!d.hit && game.state === 'play' && ball.lostT <= 0 && ball.scoredT <= 0 && d.minDist < 1.3) { popup('ギリギリ回避！'); sfx.near(); }
-        d.state = 'down'; d.t = 0;
+        d.state = 'down'; d.t = 0; d.vel.set(0, 0, 0);
       }
       break;
     }
     case 'down': {
       d.arrowOp = damp(d.arrowOp, 0, 8, dt);
-      setLimbs(d, dt, { aLx: 0.4, aRx: -0.2, aLz: -1.1, aRz: 1.0, lLx: -0.4, lRx: 0.5 });
-      if (d.t > 0.7) { d.state = 'getup'; d.t = 0; d.startQ.copy(d.rq); d.startY = d.rp.y; }
+      setLimbs(d, dt, { aLx: -2.6, aRx: -2.8, aLz: -0.6, aRz: 0.6, lLx: -0.15, lRx: -0.7 }, 8);
+      if (d.t > 0.55) { d.state = 'getup'; d.t = 0; d.startQ.copy(d.rq); d.startY = d.rp.y; d.feet.set(d.rp.x, 0, d.rp.z); }
       break;
     }
     case 'getup': {
       d.arrowOp = 0;
-      const k = clamp(d.t / 0.5, 0, 1), e = k * k * (3 - 2 * k);
+      const k = clamp(d.t / 0.55, 0, 1), e = k * k * (3 - 2 * k);
       d.rq.slerpQuaternions(d.startQ, uprightQ(d.yaw, 0.18, _gq), e);
-      d.rp.y = lerp(d.startY, HIP - 0.16, e);
-      setLimbs(d, dt, { aLx: -0.3, aLz: -0.9, lLx: -0.8 + e * 0.5, lRx: -0.3 });
+      d.rp.set(d.feet.x, lerp(d.startY, HIP - 0.16, e), d.feet.z);
+      setLimbs(d, dt, { aLx: -0.4, aLz: -0.9, lLx: -1.3 + e * 1.0, lRx: -0.3 });
       if (k >= 1) { d.state = 'return'; d.t = 0; d.cool = rand(D.cool[0], D.cool[1]); }
       break;
     }
@@ -996,7 +1018,7 @@ function camTarget(outPos, outLook) {
   const z = camPos.z || b.z + back;
   outPos.set(b.x * 0.55, h, b.z + back);
   outLook.set(b.x * 0.3, 0, Math.max(z - lerp(16.7, 15, portrait), RIM.z - 1.6));
-  return 2.6;
+  return 1.8; // lags behind while running, like the video
 }
 function snapCamera() {
   camTarget(camPos, camLook);
@@ -1024,6 +1046,7 @@ function step(dt) {
   // idle dribble on the title screen
   if (game.state === 'title' && b.p.y <= BALL_R + 0.001 && b.v.y === 0) b.v.y = 6;
   ballStep(dt);
+  simClock += dt;
   const D = dif();
   for (const d of defenders) updateDefender(d, dt, D);
   if (b.scoredT > 0) { b.scoredT -= dt; if (b.scoredT <= 0) newRound(true); }
