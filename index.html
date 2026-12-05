@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=34">
+<link rel="stylesheet" href="style.css?v=35">
 <script type="importmap">
 { "imports": { "three": "./vendor/three.module.min.js" } }
 </script>
@@ -24,6 +24,7 @@
   <div id="board">
     <span class="tm me">俺</span><span id="sMe" class="sc">0</span><span id="sOp" class="sc">0</span><span class="tm op">DEF</span>
   </div>
+  <div id="goalTo" class="hidden"></div>
   <button id="pauseBtn" aria-label="一時停止">❚❚</button>
 </div>
 
@@ -51,8 +52,22 @@
       <span>ディフェンスの強さ</span>
       <button data-lv="easy">やさしい</button><button data-lv="normal">ふつう</button><button data-lv="hard">つよい</button>
     </div>
+    <div id="targets" class="opts" role="group" aria-label="何点先取で勝ち">
+      <span>何点先取で勝ち</span>
+      <button data-pt="6">6点</button><button data-pt="10">10点</button><button data-pt="20">20点</button><button data-pt="0">無制限</button>
+    </div>
     <button id="startBtn" class="big">スタート</button>
     <p class="small">PC: Space / クリックで跳ねる ・ 矢印キー / WASD で移動 ・ P で一時停止</p>
+  </div>
+</div>
+
+<div id="result" class="ov hidden">
+  <div class="card">
+    <div id="resTitle" class="h"></div>
+    <div id="resScore" class="resScore"></div>
+    <p id="resSub" class="small"></p>
+    <button id="againBtn" class="big">もう一度</button>
+    <button id="resTitleBtn" class="sub">タイトルへ</button>
   </div>
 </div>
 
@@ -64,7 +79,7 @@
   </div>
 </div>
 
-<script type="module" src="main.js?v=34"></script>
+<script type="module" src="main.js?v=35"></script>
 <script>
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 </script>

@@ -36,6 +36,10 @@ const LEVELS = {
   hard:   { name: 'つよい',   windup: 0.52, speed: 15, range: 7.0, busy: 3, gap: 0.45, reach: 4.4, cool: [1.1, 1.8], lead: 0.75, start: 4, max: 6, hit: 0.31, ramp: 0.6 },
 };
 let level = LEVELS[localStorage.getItem('oreball-level')] ? localStorage.getItem('oreball-level') : 'normal';
+// points needed to win (0 = no limit); every goal / steal is worth 2
+const TARGETS = [6, 10, 20, 0];
+const savedTarget = localStorage.getItem('oreball-target');
+let target = savedTarget !== null && TARGETS.includes(+savedTarget) ? +savedTarget : 10;
 function dif() {
   const L = LEVELS[level], g = Math.min(8, Math.floor(game.me / 2)) * L.ramp;
   return {
@@ -584,10 +588,12 @@ function popup(text, cls = '') {
 function updateHUD() {
   $('sMe').textContent = game.me;
   $('sOp').textContent = game.op;
+  $('goalTo').textContent = target ? `${target}点先取` : '';
+  $('goalTo').classList.toggle('hidden', !target);
 }
 
 // ---------- game state ----------
-const game = { state: 'title', me: 0, op: 0, excite: 0, paused: false, guided: false };
+const game = { state: 'title', me: 0, op: 0, excite: 0, paused: false, guided: false, winner: null };
 let timeScale = 1;
 
 function formation() {
@@ -611,21 +617,42 @@ function newRound(addDef) {
 }
 function startGame() {
   sfx.init();
-  game.state = 'play'; game.me = 0; game.op = 0; game.paused = false;
+  game.state = 'play'; game.me = 0; game.op = 0; game.paused = false; game.winner = null;
   setDefenders(dif().start);
   newRound(false);
   updateHUD();
   $('title').classList.add('hidden');
   $('pause').classList.add('hidden');
+  $('result').classList.add('hidden');
   $('hud').classList.remove('hidden');
   if (!game.guided) $('guide').classList.remove('hidden');
 }
 function toTitle() {
-  game.state = 'title'; game.paused = false;
+  game.state = 'title'; game.paused = false; game.winner = null;
   $('pause').classList.add('hidden');
+  $('result').classList.add('hidden');
   $('hud').classList.add('hidden');
   $('guide').classList.add('hidden');
   $('title').classList.remove('hidden');
+  newRound(false);
+}
+// someone reached the target: decided now, shown once the goal / steal has played out
+function checkWin() {
+  if (!target || game.winner) return;
+  if (game.me >= target) game.winner = 'me';
+  else if (game.op >= target) game.winner = 'op';
+}
+function showResult() {
+  const win = game.winner === 'me';
+  game.state = 'over';
+  $('hud').classList.add('hidden');
+  $('guide').classList.add('hidden');
+  $('resTitle').textContent = win ? '勝利！' : '敗北…';
+  $('resTitle').className = 'h ' + (win ? 'win' : 'lose');
+  $('resScore').textContent = `${game.me} - ${game.op}`;
+  $('resSub').textContent = `${target}点先取 ・ ${LEVELS[level].name}`;
+  $('result').classList.remove('hidden');
+  if (win) sfx.cheer(0.6, 2.5); else sfx.whistle();
   newRound(false);
 }
 function togglePause() {
@@ -678,6 +705,7 @@ function scored() {
   sfx.cheer(0.45, 2.0);
   popup('ゴール！', 'goal');
   updateHUD();
+  checkWin();
 }
 function stolen(d) {
   const b = ball;
@@ -686,6 +714,7 @@ function stolen(d) {
   game.op += 2;
   sfx.whistle();
   updateHUD();
+  checkWin();
 }
 
 // ---------- input ----------
@@ -729,6 +758,15 @@ for (const el of document.querySelectorAll('#levels button')) {
   el.addEventListener('click', () => { level = el.dataset.lv; localStorage.setItem('oreball-level', level); showLevel(); });
 }
 showLevel();
+function showTarget() {
+  for (const el of document.querySelectorAll('#targets button')) el.classList.toggle('on', +el.dataset.pt === target);
+}
+for (const el of document.querySelectorAll('#targets button')) {
+  el.addEventListener('click', () => { target = +el.dataset.pt; localStorage.setItem('oreball-target', target); showTarget(); });
+}
+showTarget();
+$('againBtn').addEventListener('click', startGame);
+$('resTitleBtn').addEventListener('click', toTitle);
 $('pauseBtn').addEventListener('click', togglePause);
 $('resumeBtn').addEventListener('click', togglePause);
 $('quitBtn').addEventListener('click', toTitle);
@@ -1044,13 +1082,13 @@ const STEP = 1 / 120;
 function step(dt) {
   const b = ball;
   // idle dribble on the title screen
-  if (game.state === 'title' && b.p.y <= BALL_R + 0.001 && b.v.y === 0) b.v.y = 6;
+  if (game.state !== 'play' && b.p.y <= BALL_R + 0.001 && b.v.y === 0) b.v.y = 6;
   ballStep(dt);
   simClock += dt;
   const D = dif();
   for (const d of defenders) updateDefender(d, dt, D);
-  if (b.scoredT > 0) { b.scoredT -= dt; if (b.scoredT <= 0) newRound(true); }
-  if (b.lostT > 0) { b.lostT -= dt; if (b.lostT <= 0) newRound(false); }
+  if (b.scoredT > 0) { b.scoredT -= dt; if (b.scoredT <= 0) { if (game.winner && game.state === 'play') showResult(); else newRound(true); } }
+  if (b.lostT > 0) { b.lostT -= dt; if (b.lostT <= 0) { if (game.winner && game.state === 'play') showResult(); else newRound(false); } }
   updateParts(dt);
   for (const n of nets) updateNet(n, dt);
 }
@@ -1107,7 +1145,7 @@ requestAnimationFrame(frame);
 
 // debug hook
 window.__ore = {
-  game, ball, defenders, camera, startGame, tap, dash, shoot, canShoot, inGreen,
+  game, ball, defenders, camera, startGame, tap, dash, shoot, canShoot, inGreen, scored, stolen,
   setLevel(l) { level = l; }, setDefenders,
   sim(sec, cb) { for (let i = 0; i < sec / STEP; i++) { if (cb && cb() === false) break; step(STEP); } },
 };

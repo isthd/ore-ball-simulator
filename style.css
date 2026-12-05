@@ -56,7 +56,14 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; }
 .h { font-size: 28px; font-weight: 900; margin-bottom: 14px; }
 
 /* difficulty */
-#levels { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; margin: 0 0 14px; }
-#levels span { width: 100%; font-size: 12px; color: #9aa6b5; margin-bottom: 2px; }
-#levels button { flex: 1; padding: 9px 4px; border-radius: 9px; background: rgba(255,255,255,.08); font-size: 14px; font-weight: 800; color: #c5cfdb; }
-#levels button.on { background: #ff7a1a; color: #1b0e03; }
+#levels, #targets { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; margin: 0 0 14px; }
+#levels span, #targets span { width: 100%; font-size: 12px; color: #9aa6b5; margin-bottom: 2px; }
+#levels button, #targets button { flex: 1; padding: 9px 4px; border-radius: 9px; background: rgba(255,255,255,.08); font-size: 14px; font-weight: 800; color: #c5cfdb; }
+#levels button.on, #targets button.on { background: #ff7a1a; color: #1b0e03; }
+
+/* win condition */
+#goalTo { position: absolute; top: calc(max(12px, env(safe-area-inset-top)) + 42px); left: max(12px, env(safe-area-inset-left));
+  font-size: 12px; font-weight: 800; padding: 2px 8px; border-radius: 4px; background: rgba(20,26,34,.7); color: #ffd27a; }
+.h.win { color: #8dfc8f; }
+.h.lose { color: #ff7a7a; }
+.resScore { font-size: 44px; font-weight: 900; font-variant-numeric: tabular-nums; margin-bottom: 4px; }
