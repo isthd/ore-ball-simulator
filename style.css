@@ -8,13 +8,16 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; }
 
 /* HUD: score top-left, pause top-right */
 #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+#hud::before { content: ""; position: absolute; inset: 0; opacity: 0; transition: opacity .18s;
+  background: radial-gradient(ellipse at 50% 43%, transparent 36%, rgba(9,16,29,.38) 100%); }
+#hud.aiming::before { opacity: 1; }
 #board { position: absolute; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left));
   display: flex; align-items: stretch; border-radius: 6px; overflow: hidden; box-shadow: 0 3px 12px rgba(0,0,0,.35); font-weight: 900; }
-#board > span { display: flex; align-items: center; justify-content: center; padding: 5px 10px; font-variant-numeric: tabular-nums; }
+#board > span { display: flex; align-items: center; justify-content: center; padding: 3px 8px; font-variant-numeric: tabular-nums; }
 #board .tm { font-size: 14px; letter-spacing: .06em; }
 #board .tm.me { background: linear-gradient(180deg, #8a4a1c, #5e2f10); border-left: 3px solid #ff8a2a; }
 #board .tm.op { background: linear-gradient(180deg, #9a1f2a, #6b1019); border-right: 3px solid #ff4a4a; }
-#board .sc { background: #141a22; font-size: 21px; min-width: 36px; }
+#board .sc { background: #141a22; font-size: 19px; min-width: 31px; }
 #board .sc + .sc { border-left: 1px solid rgba(255,255,255,.12); }
 #pauseBtn { position: absolute; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right));
   pointer-events: auto; width: 40px; height: 40px; border-radius: 50%; background: rgba(20,26,34,.7); font-size: 13px; }
