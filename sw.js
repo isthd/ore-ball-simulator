@@ -1,12 +1,12 @@
 // Offline support: keep every file the game needs in the cache.
 // Bump VERSION whenever a file changes so players get the new build.
-const VERSION = 'v36';
+const VERSION = 'v37';
 const CACHE = `oreball-${VERSION}`;
 const ASSETS = [
   './',
   './index.html',
-  './style.css?v=36',
-  './main.js?v=36',
+  './style.css?v=37',
+  './main.js?v=37',
   './vendor/three.module.min.js',
   './manifest.webmanifest',
   './icons/icon-192.png',

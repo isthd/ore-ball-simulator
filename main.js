@@ -571,7 +571,7 @@ class Defender {
       add(shin, G.sock, M.white, -.35);
       add(foot, G.shoe, M.shoe, -.018, .05);
       add(foot, G.sole, M.white, -.081, .05);
-      return { anchor: V3(), target: V3(), origin: V3(), sign, arm, elbow, thigh, shin, foot, hip: V3(sign * .13, 0, 0), knee: V3(), ankle: V3(), bend: V3() };
+      return { palm: V3(), anchor: V3(), target: V3(), origin: V3(), sign, arm, elbow, thigh, shin, foot, hip: V3(sign * .13, 0, 0), knee: V3(), ankle: V3(), bend: V3() };
     });
     this.root = root;
     scene.add(root);
@@ -589,6 +589,8 @@ class Defender {
   }
   place(x, z) {
     this.home.set(x, 0, z);
+    this.handsFirst = false;
+    this.nextHands = x !== 0;
     this.feet.set(x, 0, z); this.vel.set(0, 0, 0); this.state = 'guard'; this.t = 0; this.y = 0; this.start = null;
     this.yaw = 0; this.cool = rand(0.2, 1.0); this.arrowOp = 0; this.runAmt = this.crouch = 0;
     this.rp.set(x, .88, z); uprightQ(0, 0, this.rq);
@@ -631,12 +633,17 @@ function posePlayer(d, dt, pitch, crouch, slide, stride) {
   const standing = d.state === 'guard' || d.state === 'windup' || d.state === 'return';
   if (standing) stepFeet(d, dt, .61 + .075 * c - .34 * stride, c);
   const sway = Math.sin(d.phase) * stride;
+  const prone = d.handsFirst && !standing;
   const kick = d.state === 'dive' ? Math.sin(Math.PI * clamp(d.t / .38, 0, 1)) : 0;
   const side = d.leadSide || -1;
   d.chest.rotation.set(pitch, -.15 * sway + side * .68 * slide,
     -.08 * sway - side * (.21 * slide + .24 * kick), 'ZXY');
   d.head.rotation.x = -pitch * .72 - clamp((ball.p.y - 1.5) * .12, -.12, .42);
   d.head.rotation.y = -side * .48 * slide;
+  if (prone) {
+    d.chest.rotation.set(pitch, 0, 0);
+    d.head.rotation.set(-pitch * .48, 0, 0);
+  }
   const sin = Math.sin(d.yaw), cos = Math.cos(d.yaw);
   for (const { sign, arm, elbow, thigh, shin, foot, hip, knee, ankle, bend, anchor } of d.sides) {
     const swing = sign * sway;
@@ -646,6 +653,16 @@ function posePlayer(d, dt, pitch, crouch, slide, stride) {
       sign * lerp(1.17 - stride * .48 + c * .13, reach, slide), 'ZXY');
     elbow.rotation.x = lerp(-.35 - .86 * c - .74 * stride, -.38, slide);
     elbow.rotation.z = -sign * lerp(.26 + c * .68, .22, slide);
+    if (prone) {
+      // Extend both arms along the floor, then fold them under the shoulders to rise.
+      const push = d.state === 'getup' ? Math.sin(Math.PI * clamp(d.t / .45, 0, 1)) : 0;
+      arm.rotation.set(lerp(-.32, -2.84, slide) + .86 * push, 0, sign * lerp(1.17, .09, slide));
+      elbow.rotation.set(-.35 + .1 * slide - push, 0, -sign * .23);
+    } else if (d.handsFirst && d.state === 'windup') {
+      arm.rotation.x -= .64 * c;
+      arm.rotation.z *= 1 - .55 * c;
+      elbow.rotation.x = -.55;
+    }
     if (standing) {
       const dx = (anchor.x - d.feet.x) / PLAYER_SCALE, dz = (anchor.z - d.feet.z) / PLAYER_SCALE;
       ankle.set(dx * cos - dz * sin, .12 - d.rp.y + anchor.y, dx * sin + dz * cos);
@@ -653,6 +670,11 @@ function posePlayer(d, dt, pitch, crouch, slide, stride) {
       ankle.set(sign * lerp(.61, split ? .93 : .44, slide),
         .12 - d.rp.y + slide * (d.y + (split ? .08 + .28 * kick : .035)),
         lerp(0, split ? .4 : .5, slide));
+      if (prone) {
+        ankle.set(sign * lerp(.61, .26, slide),
+          .12 - d.rp.y + slide * (d.y + .08 + .26 * kick),
+          -.89 * slide);
+      }
       anchor.set(d.feet.x + PLAYER_SCALE * (ankle.x * cos + ankle.z * sin), 0,
         d.feet.z + PLAYER_SCALE * (ankle.z * cos - ankle.x * sin));
     }
@@ -667,12 +689,14 @@ function posePlayer(d, dt, pitch, crouch, slide, stride) {
     const half = axis.length() * .5;
     axis.normalize();
     bend.set(sign * .53, slide * 1.5, 1 - slide * .65);
+    if (prone) bend.set(sign * .46, -.15 * slide, 1 - slide);
     bend.addScaledVector(axis, -axis.dot(bend)).normalize();
     knee.copy(hip).lerp(ankle, .5).addScaledVector(bend, Math.sqrt(Math.max(0, .46 ** 2 - half ** 2)));
+    if (prone) knee.y = Math.max(knee.y, .12 - d.rp.y);
     bone(thigh, hip, knee, .46);
     bone(shin, knee, ankle, .44);
     foot.position.copy(ankle);
-    foot.rotation.set(-.65 * slide, sign * (.32 + slide * .48), 0, 'YXZ');
+    foot.rotation.set((prone ? .95 : -.65) * slide, sign * (.32 + slide * .48), 0, 'YXZ');
   }
 }
 
@@ -706,6 +730,11 @@ const burst = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.62, 48), new THREE.Me
 burst.position.set(RIM.x, RIM.y + 0.25, RIM.z + 0.05);
 scene.add(burst);
 let burstT = 1;
+const swatRing = new THREE.Mesh(new THREE.RingGeometry(.53, .59, 48),
+  new THREE.MeshBasicMaterial({ color: 0xff4937, transparent: true, depthWrite: false }));
+swatRing.visible = false;
+scene.add(swatRing);
+let swatAge = 1;
 
 // ---------- audio ----------
 const sfx = (() => {
@@ -777,6 +806,7 @@ function formation() {
 }
 function resetBall() {
   const b = ball;
+  swatAge = 1; b.swatLock = 0;
   b.p.copy(START); b.prev.copy(START); b.v.set(0, 0, 0);
   b.green = false; b.shot = null; b.scoredT = 0; b.lostT = 0; b.slam = false;
 }
@@ -1025,6 +1055,8 @@ function ballStep(dt) {
   if (b.scoredT > 0 || b.lostT > 0 || b.shot) return;
   for (const d of defenders) {
     if (d.state === 'dive' || d.state === 'down') {
+      // A prone dive is resolved at the palms after the pose has advanced.
+      if (d.handsFirst) continue;
       // Test both visible legs instead of an invisible line ahead of the player.
       let dist = Infinity;
       for (const leg of d.sides) {
@@ -1105,6 +1137,7 @@ function updateDefender(d, dt, D) {
       for (const o of defenders) if (o.state === 'windup' || o.state === 'dive') busy++;
       if (d.state === 'guard' && active && d.cool <= 0 && busy < D.busy && simClock >= nextWindup && distB < D.range && distB > 1.2 && b.z > d.feet.z - 1.5) {
         d.state = 'windup'; d.t = 0; d.minDist = 99; d.hit = false; d.commit = 0; d.wStart.copy(d.feet);
+        d.handsFirst = d.nextHands;
         d.leadSide = d.home.x > 0 ? 1 : -1;
         nextWindup = simClock + D.gap;
       }
@@ -1136,9 +1169,10 @@ function updateDefender(d, dt, D) {
       lit = d.t > WINDUP - 0.42;
       if (!active) { d.state = 'guard'; d.commit = 0; d.cool = rand(0.6, 1.2); break; }
       if (d.commit && d.t - d.commit >= 0.12) {
+        d.nextHands = !d.handsFirst;
         d.state = 'dive'; d.t = 0; d.stepping = null; d.commit = 0; d.start = d.feet.clone(); d.yaw = Math.atan2(d.dir.x, d.dir.z);
         d.vel.set(d.dir.x * D.speed, 0, d.dir.z * D.speed);
-        d.y = 0; d.vy = 2.65; d.air = true;
+        d.y = 0; d.vy = d.handsFirst ? 1.65 : 2.65; d.air = true;
         sfx.slide();
       }
       break;
@@ -1156,7 +1190,10 @@ function updateDefender(d, dt, D) {
       const land = THREE.MathUtils.smoothstep(d.t, .22, .43);
       d.rp.set(d.feet.x, lerp(.63, .21, e) + d.y, d.feet.z);
       uprightQ(d.yaw, 0, d.rq);
-      posePlayer(d, dt, .58 - .88 * e - .99 * land, 0, e, 0);
+      if (d.handsFirst) {
+        const extension = THREE.MathUtils.smoothstep(d.t, 0, .135);
+        posePlayer(d, dt, lerp(.58, 1.53, extension), 0, extension, 0);
+      } else posePlayer(d, dt, .58 - .88 * e - .99 * land, 0, e, 0);
       d.arrowOp = d.t < 0.13 ? 0.48 : damp(d.arrowOp, 0, 14, dt);
       lit = d.t < .27;
       if (!d.air && sp > 4 && Math.random() < .2) {
@@ -1171,7 +1208,8 @@ function updateDefender(d, dt, D) {
     }
     case 'down': {
       d.arrowOp = damp(d.arrowOp, 0, 8, dt);
-      posePlayer(d, dt, -1.29 + .45 * THREE.MathUtils.smoothstep(d.t, .27, .55), 0, 1, 0);
+      const rise = THREE.MathUtils.smoothstep(d.t, .27, .55);
+      posePlayer(d, dt, d.handsFirst ? 1.53 - .23 * rise : -1.29 + .45 * rise, 0, 1, 0);
       if (d.t > 0.55) { d.state = 'getup'; d.t = 0; d.startY = d.rp.y; d.feet.set(d.rp.x, 0, d.rp.z); }
       break;
     }
@@ -1180,7 +1218,7 @@ function updateDefender(d, dt, D) {
       const k = clamp(d.t / 0.55, 0, 1), e = k * k * (3 - 2 * k);
       const tuck = THREE.MathUtils.smoothstep(k, 0, .58);
       d.rp.set(d.feet.x, lerp(d.startY, .88, e), d.feet.z);
-      posePlayer(d, dt, -.84 + 1.6 * tuck - .61 * e, 1 - e, 1 - tuck, 0);
+      posePlayer(d, dt, d.handsFirst ? 1.3 - 1.15 * e : -.84 + 1.6 * tuck - .61 * e, 1 - e, 1 - tuck, 0);
       if (k >= 1) { d.state = 'return'; d.t = 0; d.cool = rand(D.cool[0], D.cool[1]); }
       break;
     }
@@ -1188,8 +1226,9 @@ function updateDefender(d, dt, D) {
   if (d.state === 'guard' || d.state === 'return') d.arrowOp = 0;
   d.root.position.copy(d.rp); d.root.position.y *= PLAYER_SCALE;
   d.root.quaternion.copy(d.rq);
+  if (d.handsFirst && d.state === 'dive') checkHands(d, active);
   // Trace the swinging wrist for the first tenth of a second behind it.
-  const tracing = d.state === 'dive' && d.t < .36;
+  const tracing = !d.handsFirst && d.state === 'dive' && d.t < .36;
   if (tracing) {
     const points = d.trail.geometry.attributes.position;
     const hand = d.sides[d.leadSide > 0 ? 1 : 0].elbow.localToWorld(_t.set(0, -.34, 0));
@@ -1203,6 +1242,32 @@ function updateDefender(d, dt, D) {
   d.setLit(lit);
   d.arrow.set(d.state === 'windup' ? d.feet.x : (d.start ? d.start.x : d.feet.x), d.state === 'windup' ? d.feet.z : (d.start ? d.start.z : d.feet.z), Math.atan2(d.dir.x, d.dir.z), (d.len + .25) * (d.state === 'windup' ? THREE.MathUtils.smoothstep(d.t, 0, .16) : 1), d.arrowOp);
 
+}
+
+// Sweep the moving palms relative to the ball so a fast tap cannot pass
+// between samples. The feet and trailing torso never trigger this deflection.
+const origin = V3();
+function checkHands(d, active) {
+  for (const arm of d.sides) {
+    _sa.subVectors(arm.palm, ball.prev);
+    arm.elbow.localToWorld(arm.palm.set(0, -.34, 0));
+    if (!active || d.t < .065 || d.hit || ball.swatLock > 0) continue;
+    _sb.subVectors(arm.palm, ball.p);
+    closestOnSeg(origin, _sa, _sb, _cp);
+    d.minDist = Math.min(d.minDist, Math.hypot(_cp.x, _cp.z));
+    if (_cp.lengthSq() > (BALL_R + .085) ** 2) continue;
+    d.hit = true;
+    ball.swatLock = .32;
+    ball.slam = ball.green = false;
+    ball.v.set(d.dir.x * 6, 1.65, 8 + Math.abs(d.dir.z) * 3);
+    swatAge = 0;
+    swatRing.position.copy(ball.p);
+    for (let i = 0; i < 12; i++) {
+      spawnPart(arm.palm, { add: true, color: 0xffad59, size: .23, size1: .025,
+        life: .21, v: V3(rand(-4, 4), rand(.8, 4), rand(-4, 4)), g: 15 });
+    }
+    sfx.bounce(14);
+  }
 }
 
 // ---------- camera ----------
@@ -1240,6 +1305,12 @@ function updateCamera(dt) {
   camLook.x = damp(camLook.x, _cl.x, rate * 1.4, dt);
   camLook.y = damp(camLook.y, _cl.y, rate * 1.2, dt);
   camLook.z = damp(camLook.z, _cl.z, rate * 1.2, dt);
+  // Follow a deflection toward the viewer before it leaves the lower edge.
+  if (swatAge < 1 && !ball.green && !ball.shot) {
+    const retreat = Math.max(0, ball.p.z + lerp(5.48, 8.35, portrait) - camPos.z);
+    camPos.z += retreat;
+    camLook.z += retreat;
+  }
   camera.position.copy(camPos);
   camera.lookAt(camLook);
 }
@@ -1250,6 +1321,7 @@ function step(dt) {
   const b = ball;
   // idle dribble on the title screen
   if (game.state === 'title' && b.p.y <= BALL_R + 0.001 && b.v.y === 0) b.v.y = 6;
+  b.swatLock = Math.max(0, b.swatLock - dt);
   ballStep(dt);
   simClock += dt;
   const D = dif();
@@ -1270,8 +1342,17 @@ function frame(now) {
   const rdt = Math.min(0.05, (now - last) / 1000);
   last = now;
   const running = !game.paused;
-  // slow motion while the ball can be shot
-  const want = canShoot() && game.state === 'play' ? lerp(.08, .36, clamp(Math.abs(ball.v.y) / 5.6, 0, 1)) : 1;
+  // Brief hit stop for a palm deflection, longer slow motion near the hoop.
+  if (running) swatAge += rdt;
+  swatRing.visible = swatAge < .36;
+  if (swatRing.visible) {
+    swatRing.lookAt(camera.position);
+    swatRing.scale.setScalar(.65 + swatAge * 2.2);
+    swatRing.material.opacity = 1 - (swatAge / .36) ** 2;
+  }
+  let want = 1;
+  if (swatAge < .16) want = .04;
+  else if (canShoot() && game.state === 'play') want = lerp(.08, .36, clamp(Math.abs(ball.v.y) / 5.6, 0, 1));
   timeScale = want < timeScale ? want : damp(timeScale, want, 10, rdt);
   if (running) {
     acc += rdt * timeScale;

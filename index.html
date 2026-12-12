@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=36">
+<link rel="stylesheet" href="style.css?v=37">
 <script type="importmap">
 { "imports": { "three": "./vendor/three.module.min.js" } }
 </script>
@@ -45,7 +45,7 @@
       <li>空中で触れた瞬間、指を離さず素早く<b>スワイプ</b>するとその方向へ移動</li>
       <li>相手ゴール前の<b>緑のエリア</b>で跳ねると大きくバウンド</li>
       <li>ボールの輪郭が<b>緑</b>になったらタップでシュート</li>
-      <li>赤い矢印はディフェンスが滑り込んでくる合図。跳んでかわせ</li>
+      <li>赤い矢印が出たらジャンプ！ 足に当たると失点、手に当たると弾き返される</li>
     </ul>
     <div id="levels" role="group" aria-label="ディフェンスの強さ">
       <span>ディフェンスの強さ</span>
@@ -64,7 +64,7 @@
   </div>
 </div>
 
-<script type="module" src="main.js?v=36"></script>
+<script type="module" src="main.js?v=37"></script>
 <script>
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 </script>
