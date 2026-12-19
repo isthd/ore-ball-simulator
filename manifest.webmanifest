@@ -1,7 +1,7 @@
 {
   "name": "俺ボールシミュレーター",
   "short_name": "俺ボール",
-  "description": "ボールになってディフェンスをかわし、リングへ飛び込む3Dアクション。",
+  "description": "選手を動かしてドリブルやジャンプシュートを楽しめる3Dバスケットボールゲーム。",
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",

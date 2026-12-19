@@ -1,3 +1,6 @@
+import { chooseMove, labels, planMove, movePose } from './moves.js?v=40';
+import { freeCourt, movementInput, frameCourt } from './free.js?v=40';
+import { athlete } from './athlete.js?v=40';
 import * as THREE from 'three';
 
 /* =========================================================
@@ -74,6 +77,7 @@ sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 
+let baseFov = 0;
 let portrait = 0; // 0 = landscape tablet framing, 1 = tall phone framing
 function resize() {
   const w = innerWidth, h = innerHeight, a = w / h;
@@ -81,7 +85,8 @@ function resize() {
   camera.aspect = a;
   portrait = clamp((1.0 - a) / 0.5, 0, 1);
   // keep roughly the same court width on screen as a landscape tablet
-  camera.fov = clamp(2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(37.5)) / a)), 50, 78);
+  baseFov = clamp(2 * THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(37.5)) / a)), 50, 78);
+  camera.fov = baseFov;
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
@@ -406,7 +411,9 @@ function buildHoop(rim, sign, ghost) {
   return n;
 }
 function updateNet(n, dt) {
+  if (!n.swish && n.settled) return;
   n.swish = Math.max(0, n.swish - dt * 1.4);
+  n.settled = n.swish === 0;
   const s = Math.sin(n.swish * 9) * n.swish;
   const { rim, N, RINGS } = n;
   const pt = (j, k) => {
@@ -426,7 +433,9 @@ buildArena();
 buildBench();
 buildCrowd();
 const targetNet = buildHoop(RIM, -1, false);
+const nearStart = scene.children.length;
 buildHoop(NEAR, 1, true);
+const nearHoop = scene.children.slice(nearStart);
 
 // ---------- ball ----------
 const ballTex = canvasTex(512, 256, (g, w, h) => {
@@ -798,8 +807,264 @@ function updateHUD() {
 }
 
 // ---------- game state ----------
-const game = { state: 'title', me: 0, op: 0, excite: 0, paused: false, guided: false };
+const game = { state: 'title', mode:'ball', target:6, left:60, me: 0, op: 0, excite: 0, paused: false, guided: false };
 let timeScale = 1;
+
+const player = athlete();
+scene.add(player.root);
+player.root.visible = false;
+const movement = movementInput($('stick'));
+const court = freeCourt(player.root, movement, RIM, HW, HL);
+const spots = [[0,4.6],[-3,4],[3,4],[-2,6],[2,6]];
+const attempt = { phase:'ready', t:0, index:0, origin:V3() };
+const freeMode = () => game.mode === 'free';
+const playerMode = () => game.mode !== 'ball';
+const practice = () => freeMode() && game.target === 0;
+const meter = $('meter').querySelector('b');
+const zone = $('meter').querySelector('i');
+const cue = $('cue');
+const smooth = THREE.MathUtils.smoothstep;
+const shotPoints = () => freeMode() && !inGreen(player.root.position.x, player.root.position.z) ? 3 : 2;
+const interval = () => {
+  const width = {easy:.15, normal:.1, hard:.065}[level];
+  return freeMode() ? width * clamp(1.4 - court.distance() * .072, .45, 1.24) : width;
+};
+
+function setCue(text) {
+  if (cue.textContent !== text) cue.textContent = text;
+}
+
+function refreshRange() {
+  if (freeMode()) {
+    const distance = court.distance().toFixed(1) + ' m';
+    const value = shotPoints();
+    if ($('distance').textContent !== distance) $('distance').textContent = distance;
+    if ($('points').textContent !== value + '点') {
+      $('points').textContent = value + '点';
+      $('points').classList.toggle('long', value === 3);
+    }
+    if (attempt.phase === 'ready') {
+      const kind = chooseMove(court.distance(),movement.x,movement.z);
+      setCue(court.blocked() || labels[kind] + '　長押し');
+    }
+  }
+  const width = Number((interval() * 200).toFixed(2)) + '%';
+  if (zone.style.width !== width) zone.style.width = width;
+}
+
+function dribble(dt) {
+  if (court.move(dt, true)) sfx.bounce(4);
+  ball.p.copy(player.pose(.22,0,0,0,court.motion,1,true));
+}
+
+function cancelGather() {
+  if (attempt.plan) {
+    const {x,z} = attempt.plan;
+    player.root.position.set(x,0,z);
+  }
+  readyShot();
+}
+
+function readyShot() {
+  Object.assign(attempt, {phase:'ready', t:0, input:null, plan:null});
+  if (freeMode()) {
+    dribble(0);
+  } else {
+    const [x,z] = spots[attempt.index % spots.length];
+    player.root.position.set(x,0,RIM.z+z);
+    player.root.rotation.y = Math.atan2(x,z);
+    ball.p.copy(player.pose(.14,0,0,0));
+  }
+  ball.v.set(0,0,0);
+  meter.style.left = '0%';
+  $('shootBtn').classList.remove('pressed', 'busy');
+  $('meter').classList.remove('good');
+  setCue('長押しして、緑で離す');
+  refreshRange();
+}
+
+function hold(input) {
+  if (game.state !== 'play' || game.paused || attempt.phase !== 'ready') return;
+  if (freeMode() && court.blocked()) {
+    setCue(court.blocked());
+    return;
+  }
+  refreshRange();
+  const plan = freeMode() ? planMove(player.root,RIM,movement) : null;
+  Object.assign(attempt, {phase:'hold', t:0, input, plan, window:interval(), points:shotPoints()});
+  $('shootBtn').classList.add('pressed');
+  setCue(plan ? labels[plan.kind] + '　緑で離す' : '緑で離す！');
+}
+
+function release(input) {
+  const a = attempt;
+  if (game.paused || game.state !== 'play' || a.phase !== 'hold' || a.input !== input) return;
+  const error = a.t - .7;
+  a.hit = Math.abs(error) <= a.window + 1e-8;
+  a.side = Math.sign(error);
+  setCue(a.hit ? 'ナイスタイミング！' : error < 0 ? '早すぎた' : '遅すぎた');
+  $('shootBtn').classList.remove('pressed');
+  $('shootBtn').classList.add('busy');
+  a.load = smooth(a.t, 0, .45);
+  a.gatherTime = a.t;
+  a.phase = 'jump';
+  a.t = 0;
+}
+
+function launch() {
+  const a = attempt, b = ball;
+  a.phase = 'flight';
+  const range = court.distance();
+  // The flight time grows with range so the ball descends into the basket.
+  const kind = a.plan?.kind;
+  const loft = kind === 'floater' ? .22 : kind === 'hook' ? .15 : 0;
+  const duration = kind === 'dunk' ? .115 : freeMode() ? Math.sqrt(.45 + range * .135) + loft : 1.03;
+  const offset = a.hit ? 0 : a.side * .32;
+  b.v.set(RIM.x + offset - b.p.x, RIM.y - b.p.y + 4.905 * duration ** 2, RIM.z - b.p.z).divideScalar(duration);
+  sfx.shoot();
+}
+
+function flight(dt) {
+  const a = attempt, b = ball;
+  b.prev.copy(b.p);
+  b.p.addScaledVector(b.v, dt);
+  b.p.y -= 4.905 * dt * dt;
+  b.v.y -= 9.81 * dt;
+  if (a.phase === 'flight' && b.prev.y > RIM.y && b.p.y <= RIM.y) {
+    a.phase = 'finish';
+    a.crossing = a.t;
+    // Interpolate at rim height for fast shots from the other end of court.
+    const f = (b.prev.y - RIM.y) / (b.prev.y - b.p.y);
+    const x = lerp(b.prev.x,b.p.x,f), z = lerp(b.prev.z,b.p.z,f);
+    if (Math.hypot(x-RIM.x,z-RIM.z) < RIM.r - .12 - RIM.tube) {
+      b.v.multiplyScalar(.27);
+      b.v.y = -4;
+      scored(a.points);
+    } else {
+      b.v.set(a.side * 2, 1.6, 2.2);
+      sfx.rim();
+      game.op++;
+      updateHUD();
+    }
+  }
+  if (b.p.y < .13) {
+    b.p.y = .13;
+    b.v.y = Math.abs(b.v.y) * .64;
+    sfx.bounce(8);
+  }
+}
+
+function shootingStep(dt) {
+  const a = attempt, b = ball;
+  a.t += dt;
+  if (a.phase === 'ready') {
+    if (freeMode()) dribble(dt);
+    else b.p.copy(player.pose(.14 + .028 * Math.sin(a.t * 3),0,0,0));
+    return;
+  }
+  if (a.phase === 'hold') {
+    meter.style.left = Math.min(100, a.t * 100) + '%';
+    $('meter').classList.toggle('good', Math.abs(a.t - .7) <= a.window);
+    const action = a.plan && movePose(a.plan,a.t,0,player.root,HW,HL);
+    if (a.plan) court.gather(dt);
+    const blend = freeMode() ? 1 - smooth(a.t,0,.24) : 0;
+    b.p.copy(player.pose(.14 + .86 * smooth(a.t,0,.45),0,0,0,court.motion,blend,true,action));
+    if (a.t >= 1) release(a.input);
+    return;
+  }
+
+  const t = a.t;
+  const landing = a.plan?.landing ?? .65;
+  const releaseTime = a.plan?.release ?? .34;
+  const action = a.plan && movePose(a.plan,a.gatherTime,t,player.root,HW,HL);
+  if (a.plan) {
+    if (a.phase === 'jump') court.gather(dt);
+    if (t >= landing) court.move(dt, false);
+  }
+  const jump = action?.jump ?? Math.max(0,4.905 * (t-.13) * (.65-t));
+  const load = (.14 + .86 * a.load) * (1-smooth(t,0,.16)) + .14 * smooth(t,landing-.07,landing+.04)
+    + .46 * smooth(t,landing-.1,landing+.02) * (1-smooth(t,landing+.02,landing+.31));
+  const lift = smooth(t,.02,releaseTime) * (1-smooth(t,landing+.09,landing+.52));
+  const gather = 1 - smooth(a.gatherTime + t,0,.24);
+  const returning = a.phase === 'return';
+  const run = freeMode() ? Math.max(gather, smooth(t,landing,landing+.33)) : 0;
+  const follow = smooth(t,releaseTime,releaseTime+.12)*lift;
+  const hand = player.pose(load,lift,follow,jump,court.motion,run,returning || gather > 0,action);
+  if (a.phase === 'jump') {
+    b.p.copy(hand);
+    if (t >= releaseTime) launch();
+    return;
+  }
+  if (returning) {
+    const fraction = Math.min(1,(t - a.passStart) / a.duration);
+    b.p.lerpVectors(a.origin, hand, fraction);
+    b.p.y += 4 * fraction * (1 - fraction) * a.arc;
+    if (fraction === 1) {
+      resetBall();
+      readyShot();
+    }
+    return;
+  }
+  flight(dt);
+  if (a.phase !== 'finish' || game.state !== 'play') return;
+  if (freeMode()) {
+    if (t - a.crossing >= .42) {
+      a.phase = 'return';
+      a.passStart = t;
+      a.origin.copy(b.p);
+      a.duration = clamp(court.distance() / 15, .37, 1.45);
+      a.arc = .5 * 9.81 * (a.duration / 2) ** 2;
+      court.motion.beat = 0;
+      court.motion.hand = court.motion.nextHand;
+      setCue('ボールが戻ります');
+    }
+  } else if (t > 2.22) {
+    a.index++;
+    resetBall();
+    readyShot();
+    snapCamera();
+  }
+}
+
+function finish(won){
+  game.state='result';
+  clearInput();
+  $('hud').classList.add('hidden');
+  $('guide').classList.add('hidden');
+  $('outcome').textContent=won?'勝利！':'敗北';
+  $('summary').textContent=game.me+'点 / 目標 '+game.target+'点　'+(won?'残り '+Math.ceil(game.left)+'秒':'時間切れ');
+  $('result').classList.remove('hidden');
+  popups.replaceChildren();
+  if(!won) sfx.whistle();
+}
+function showOptions(){
+  const full=playerMode();
+  $('practice').classList.toggle('hidden', !freeMode());
+  if (!freeMode() && !game.target) game.target=6;
+  document.querySelector('.lead').textContent = practice()
+    ? '時間無制限で練習。終了は一時停止から'
+    : '60秒以内に目標達成で勝利！ 未達なら負け';
+  $('freeRules').classList.toggle('hidden', !freeMode());
+  $('ballRules').classList.toggle('hidden',full);
+  $('playerRules').classList.toggle('hidden', game.mode !== 'player');
+  document.querySelector('#levels span').textContent=full?'シュートの難しさ':'ディフェンスの強さ';
+  document.querySelector('.small').textContent=freeMode() ? '一時停止で技の一覧を確認できます。着地したら移動できます。' : full?'PC はスペース長押し ・ P で一時停止':'PC はクリック / Space で跳ねる ・ 矢印 / WASD で移動 ・ P で一時停止';
+  for(const el of document.querySelectorAll('#targets button,#modes button')){
+    const on=el.dataset.mode===game.mode || Number(el.dataset.pts)===game.target;
+    el.classList.toggle('on',on);
+    el.setAttribute('aria-pressed',on);
+  }
+}
+for(const el of document.querySelectorAll('#targets button,#modes button')){
+  el.onclick=()=>{
+    if(el.dataset.mode) game.mode=el.dataset.mode;
+    else game.target=Number(el.dataset.pts);
+    showOptions();
+  };
+}
+showOptions();
+$('retry').onclick=startGame;
+$('back').onclick=toTitle;
 
 function formation() {
   defenders.forEach((d, i) => d.place(SLOTS[i][0], SLOTS[i][1]));
@@ -824,15 +1089,42 @@ function newRound(addDef) {
 function startGame() {
   sfx.init();
   game.state = 'play'; game.me = 0; game.op = 0; game.paused = false;
-  setDefenders(dif().start);
-  newRound(false);
+  game.left=60;
+  last=performance.now();
+  timeScale=1;
+  acc=0;
+  clearInput();
+  popups.replaceChildren();
+  $('result').classList.add('hidden');
+  player.root.visible=playerMode();
+  for (const part of nearHoop) part.visible = !freeMode();
+  $('moveGuide').classList.toggle('hidden',!freeMode());
+  $('freeControls').classList.toggle('hidden',!freeMode());
+  $('hud').classList.toggle('free',freeMode());
+  $('meter').classList.toggle('hidden',!playerMode());
+  document.querySelector('.tm.op').textContent=playerMode()?'ミス':'DEF';
+  ballMesh.scale.setScalar(playerMode() ? .12 / BALL_R : 1);
+  setDefenders(playerMode()?0:dif().start);
+  if(playerMode()){
+    attempt.index=0;
+    if (freeMode()) court.reset();
+    resetBall();
+    readyShot();
+    snapCamera();
+  } else newRound(false);
   updateHUD();
   $('title').classList.add('hidden');
   $('pause').classList.add('hidden');
   $('hud').classList.remove('hidden');
-  if (!game.guided) $('guide').classList.remove('hidden');
+  if (!playerMode() && !game.guided) $('guide').classList.remove('hidden');
 }
 function toTitle() {
+  clearInput();
+  $('result').classList.add('hidden');
+  player.root.visible=false;
+  for (const part of nearHoop) part.visible = true;
+  ballMesh.scale.setScalar(1);
+  setDefenders(dif().start);
   game.state = 'title'; game.paused = false;
   $('pause').classList.add('hidden');
   $('hud').classList.add('hidden');
@@ -842,7 +1134,10 @@ function toTitle() {
 }
 function togglePause() {
   if (game.state !== 'play') return;
+  clearInput();
   game.paused = !game.paused;
+  last=performance.now();
+  if(playerMode() && attempt.phase==='hold') cancelGather();
   $('pause').classList.toggle('hidden', !game.paused);
 }
 
@@ -850,7 +1145,7 @@ function togglePause() {
 const canShoot = () => ball.green && !ball.shot && ball.scoredT <= 0 && ball.lostT <= 0 && ball.p.y > SHOOT_Y;
 function tap() {
   const b = ball;
-  if (game.state !== 'play' || game.paused) return;
+  if (game.state !== 'play' || game.paused || player.root.visible) return;
   if (!game.guided) { game.guided = true; $('guide').classList.add('hidden'); }
   if (b.scoredT > 0 || b.lostT > 0 || b.shot) return;
   if (canShoot()) { shoot(); return; }
@@ -876,7 +1171,7 @@ function shoot() {
   b.green = false;
   sfx.shoot();
 }
-function scored() {
+function scored(points = 2) {
   const b = ball;
   b.scoredT = 1.3;
   b.shot = null; b.green = false;
@@ -885,11 +1180,12 @@ function scored() {
   for (let i = 0; i < 14; i++) spawnPart(V3(RIM.x, RIM.y + 0.1, RIM.z), { add: true, color: 0xbfe9ff, size: 0.28, size1: 0.04, life: rand(0.25, 0.45), v: V3(rand(-5, 5), rand(1, 6), rand(-3, 4)), g: 14 });
   sfx.swish();
   if (game.state !== 'play') return;
-  game.me += 2;
+  game.me += points;
   game.excite = 1;
   sfx.cheer(0.45, 2.0);
-  popup('ゴール！', 'goal');
+  popup(freeMode() ? '+' + points + ' 点！' : 'ゴール！', 'goal');
   updateHUD();
+  if(!practice() && game.me>=game.target) finish(true);
 }
 function stolen(d) {
   const b = ball;
@@ -902,16 +1198,23 @@ function stolen(d) {
 
 // ---------- input ----------
 const ptr = { id: null, x0: 0, y0: 0, t0: 0, used: false };
-canvas.addEventListener('pointerdown', (e) => {
+function clearInput() {
+  movement.clear();
+  court.stop();
+  ptr.id = null;
+}
+function beginPointer(e) {
+  if (game.state !== 'play' || game.paused || e.button !== 0) return;
+  if (freeMode() && e.currentTarget === canvas && e.pointerType === 'touch' && e.clientX < innerWidth/2) return;
   e.preventDefault();
   sfx.init();
   if (ptr.id !== null) return;
   ptr.id = e.pointerId; ptr.x0 = e.clientX; ptr.y0 = e.clientY; ptr.t0 = performance.now(); ptr.used = false;
-  try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
-  tap();
-});
+  try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+  if(playerMode()) hold('pointer'); else tap();
+}
 canvas.addEventListener('pointermove', (e) => {
-  if (e.pointerId !== ptr.id || ptr.used) return;
+  if (playerMode() || e.pointerId !== ptr.id || ptr.used) return;
   const dx = e.clientX - ptr.x0, dy = e.clientY - ptr.y0;
   if (performance.now() - ptr.t0 > 320) { ptr.used = true; return; }
   if (Math.hypot(dx, dy) > Math.min(innerWidth, innerHeight) * 0.045 + 8) {
@@ -919,12 +1222,28 @@ canvas.addEventListener('pointermove', (e) => {
     dash(dx, dy); // screen right = +x, screen down = +z (towards the camera)
   }
 });
-const endPtr = (e) => { if (e.pointerId === ptr.id) ptr.id = null; };
-canvas.addEventListener('pointerup', endPtr);
-canvas.addEventListener('pointercancel', endPtr);
+function endPointer(e) {
+  if (e.pointerId !== ptr.id) return;
+  ptr.id = null;
+  if (!playerMode()) return;
+  if (e.type === 'pointerup') release('pointer');
+  else if (attempt.phase === 'hold' && attempt.input === 'pointer') cancelGather();
+}
+for (const el of [canvas, $('shootBtn')]) {
+  el.addEventListener('pointerdown', beginPointer);
+  el.addEventListener('pointerup', endPointer);
+  el.addEventListener('pointercancel', endPointer);
+  el.addEventListener('lostpointercapture', endPointer);
+  el.addEventListener('contextmenu', e => e.preventDefault());
+}
 addEventListener('keydown', (e) => {
-  if (e.repeat) return;
+  if (e.repeat || game.state!=='play') return;
   const k = e.key.toLowerCase();
+  if(freeMode() && !game.paused && movement.key(k,true)) { e.preventDefault(); return; }
+  if(playerMode() && k!=='p' && k!=='escape'){
+    if(k===' ' && !game.paused){ e.preventDefault(); sfx.init(); hold('key'); }
+    return;
+  }
   if (k === ' ') { e.preventDefault(); sfx.init(); tap(); }
   else if (k === 'arrowup' || k === 'w') { tap(); dash(0, -1); }
   else if (k === 'arrowdown' || k === 's') { tap(); dash(0, 1); }
@@ -932,6 +1251,16 @@ addEventListener('keydown', (e) => {
   else if (k === 'arrowright' || k === 'd') { tap(); dash(1, 0); }
   else if (k === 'p' || k === 'escape') togglePause();
   else if (k === 'r' && game.state === 'play' && !game.paused) { resetBall(); snapCamera(); }
+});
+addEventListener('keyup', e => {
+  movement.key(e.key.toLowerCase(), false);
+  if (playerMode() && e.key === ' ') release('key');
+});
+addEventListener('blur', () => {
+  if (game.state === 'play' && !game.paused && freeMode()) togglePause();
+});
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden && game.state==='play' && !game.paused) togglePause();
 });
 $('startBtn').addEventListener('click', startGame);
 function showLevel() {
@@ -941,7 +1270,14 @@ for (const el of document.querySelectorAll('#levels button')) {
   el.addEventListener('click', () => { level = el.dataset.lv; localStorage.setItem('oreball-level', level); showLevel(); });
 }
 showLevel();
-$('pauseBtn').addEventListener('click', togglePause);
+// A second finger does not generate a click while the stick is held.
+function pauseFromButton() {
+  if (!game.paused) togglePause();
+}
+$('pauseBtn').addEventListener('pointerup', e => {
+  if (e.pointerType === 'touch') pauseFromButton();
+});
+$('pauseBtn').addEventListener('click', pauseFromButton);
 $('resumeBtn').addEventListener('click', togglePause);
 $('quitBtn').addEventListener('click', toTitle);
 
@@ -1273,6 +1609,17 @@ function checkHands(d, active) {
 // ---------- camera ----------
 const camPos = V3(), camLook = V3(), _cw = V3(), _cl = V3();
 function camTarget(outPos, outLook) {
+  if(player.root.visible){
+    const root=player.root;
+    if (freeMode()) {
+      const shooting = ['jump', 'flight'].includes(attempt.phase);
+      frameCourt(outPos, outLook, root.position, RIM, camera, portrait, shooting ? 1 : 0);
+      return 14;
+    }
+    outPos.set(1.85-portrait*.67,1.57,4.18-portrait*.72).applyQuaternion(root.quaternion).add(root.position);
+    outLook.set(0,1.54,-1.65).applyQuaternion(root.quaternion).add(root.position);
+    return 12;
+  }
   const b = ball.p;
   if (ball.scoredT > 0 || (ball.shot && ball.lostT <= 0)) {
     outPos.set(b.x * .55, 5.45, RIM.z + 7.9);
@@ -1290,7 +1637,16 @@ function camTarget(outPos, outLook) {
   outLook.set(b.x * 0.76, 0, Math.max(z - lerp(12.95, 15, portrait), RIM.z - 1.6));
   return 1.65; // lags behind while running, like the video
 }
+function updateFov(dt) {
+  const roaming = player.root.visible && freeMode();
+  const highArc = roaming && ['jump','flight'].includes(attempt.phase);
+  const target = roaming ? Math.max(baseFov, highArc ? 70 + 16 * portrait : 61) : baseFov;
+  if (camera.fov === target) return;
+  camera.fov = dt && Math.abs(target-camera.fov) > .05 ? damp(camera.fov,target,7,dt) : target;
+  camera.updateProjectionMatrix();
+}
 function snapCamera() {
+  updateFov(0);
   camTarget(camPos, camLook);
   camPos.z = ball.p.z + lerp(5.6, 8.5, portrait);
   camTarget(camPos, camLook);
@@ -1298,6 +1654,7 @@ function snapCamera() {
   camera.lookAt(camLook);
 }
 function updateCamera(dt) {
+  updateFov(dt);
   const rate = camTarget(_cw, _cl);
   camPos.x = damp(camPos.x, _cw.x, rate * 1.4, dt);
   camPos.y = damp(camPos.y, _cw.y, rate, dt);
@@ -1319,6 +1676,13 @@ function updateCamera(dt) {
 const STEP = 1 / 120;
 function step(dt) {
   const b = ball;
+  if(game.state==='result' || game.paused) return;
+  if(player.root.visible){
+    shootingStep(dt);
+    updateParts(dt);
+    for(const n of nets) updateNet(n,dt);
+    return;
+  }
   // idle dribble on the title screen
   if (game.state === 'title' && b.p.y <= BALL_R + 0.001 && b.v.y === 0) b.v.y = 6;
   b.swatLock = Math.max(0, b.swatLock - dt);
@@ -1339,9 +1703,17 @@ const guideEl = $('guide');
 let last = performance.now(), acc = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  const rdt = Math.min(0.05, (now - last) / 1000);
-  last = now;
-  const running = !game.paused;
+  const elapsed=Math.max(0,(now-last)/1000);
+  const rdt = Math.min(.05,elapsed);
+  if(game.state==='play' && !game.paused){
+    if(!practice()) game.left=Math.max(0,game.left-elapsed);
+    const label=practice() ? '練習　時間無制限' : '目標 '+game.target+'点　残り '+Math.ceil(game.left)+'秒';
+    if($('clock').textContent!==label) $('clock').textContent=label;
+    $('clock').classList.toggle('urgent',game.left<=10);
+    if(!practice() && !game.left) finish(false);
+  }
+  last = Math.max(last,now);
+  const running = !game.paused && game.state!=='result';
   // Brief hit stop for a palm deflection, longer slow motion near the hoop.
   if (running) swatAge += rdt;
   swatRing.visible = swatAge < .36;
@@ -1355,25 +1727,32 @@ function frame(now) {
   else if (canShoot() && game.state === 'play') want = lerp(.08, .36, clamp(Math.abs(ball.v.y) / 5.6, 0, 1));
   timeScale = want < timeScale ? want : damp(timeScale, want, 10, rdt);
   if (running) {
-    acc += rdt * timeScale;
+    acc += player.root.visible ? Math.min(.1,elapsed) : rdt * timeScale;
     let n = 0;
     while (acc >= STEP && n < 12) { step(STEP); acc -= STEP; n++; }
     if (n >= 12) acc = 0;
   }
+  if (running && player.root.visible && freeMode() && attempt.phase === 'ready') refreshRange();
   // ball visuals
   const b = ball;
   ballShape.position.copy(b.p);
   const stretch = b.slam ? 1.55 : b.green || b.shot ? 1 : 1 + .53 * Math.min(1, Math.abs(b.v.y) / 9) ** 3;
-  const sy = Math.min(stretch, b.p.y / BALL_R);
+  const sy = player.root.visible ? 1 : Math.min(stretch, b.p.y / BALL_R);
   ballShape.scale.set(1 / Math.sqrt(sy), sy, 1 / Math.sqrt(sy));
   const hs = Math.hypot(b.v.x, b.v.z);
-  if (running && hs > 0.1) { ballMesh.rotateOnWorldAxis(_t.set(b.v.z, 0, -b.v.x).normalize(), (hs / BALL_R) * rdt * timeScale); }
+  if (running && player.root.visible && freeMode() && attempt.phase === 'ready') {
+    _t.set(1,0,0).applyQuaternion(player.root.quaternion);
+    ballMesh.rotateOnWorldAxis(_t, -(1.5 + 4 * court.motion.speed) * rdt);
+  } else if (running && player.root.visible && hs > .1) {
+    ballMesh.rotateOnWorldAxis(_t.set(-b.v.z,0,b.v.x).normalize(), 10 * rdt);
+  }
+  else if (running && hs > 0.1) { ballMesh.rotateOnWorldAxis(_t.set(b.v.z, 0, -b.v.x).normalize(), (hs / BALL_R) * rdt * timeScale); }
   outline.visible = canShoot();
   $('hud').classList.toggle('aiming', outline.visible);
   outline.position.copy(b.p); outline.scale.copy(ballShape.scale);
   blob.position.set(b.p.x, 0.02, b.p.z);
   const sh = clamp(1 - b.p.y / 7, 0.25, 1);
-  blob.scale.setScalar(.5 + .24 * (1 - sh));
+  blob.scale.setScalar(player.root.visible ? .29 : .5 + .24 * (1 - sh));
   blob.material.opacity = .66 * Math.sqrt(sh);
   // rim burst
   if (burstT < 1) {
@@ -1400,7 +1779,7 @@ requestAnimationFrame(frame);
 
 // debug hook
 window.__ore = {
-  game, ball, defenders, camera, startGame, tap, dash, shoot, canShoot, inGreen,
+  game, ball, defenders, camera, player, attempt, court, startGame, tap, dash, shoot, canShoot, inGreen,
   setLevel(l) { level = l; }, setDefenders,
   sim(sec, cb) { for (let i = 0; i < sec / STEP; i++) { if (cb && cb() === false) break; step(STEP); } },
 };
