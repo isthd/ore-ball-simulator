@@ -188,3 +188,16 @@ button { font: inherit; color: inherit; cursor: pointer; border: 0; }
   #pause #moveGuide { grid-column: 1; grid-row: 1/4; font-size: 12px; }
   #pause .h { margin: 0; }
 }
+
+.guardOption { list-style:none; margin: 0 0 6px -16px; color:#c5cfdb }
+.guardOption label { cursor:pointer; color:#ffbb78; font-weight:800; }
+#guardOn { width:18px; height:18px; margin:0 4px 2px 0; accent-color:#ff9431; vertical-align:middle; }
+#pressure {
+  position:absolute; top:calc(max(12px,env(safe-area-inset-top)) + 72px);
+  left:max(12px,env(safe-area-inset-left)); background:#10222dec;
+  border-radius:6px; padding:4px 9px; font-size:12px; font-weight:800;
+  color:#86ffc4; border-left:3px solid currentColor;
+}
+#pressure.close { color:#ffad98; background:#45181eee }
+#guardTip { color:#ffbe87 }
+@media (max-height:420px) { #guardTip { font-size:11px; line-height:1.35; } }

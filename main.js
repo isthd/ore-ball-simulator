@@ -1,6 +1,7 @@
-import { chooseMove, labels, planMove, movePose } from './moves.js?v=40';
-import { freeCourt, movementInput, frameCourt } from './free.js?v=40';
-import { athlete } from './athlete.js?v=40';
+import { guardState, defend, bodyContact, canBlock } from './guard.js?v=41';
+import { chooseMove, labels, planMove, movePose } from './moves.js?v=41';
+import { freeCourt, movementInput, frameCourt } from './free.js?v=41';
+import { athlete } from './athlete.js?v=41';
 import * as THREE from 'three';
 
 /* =========================================================
@@ -813,6 +814,7 @@ let timeScale = 1;
 const player = athlete();
 scene.add(player.root);
 player.root.visible = false;
+let guard = null;
 const movement = movementInput($('stick'));
 const court = freeCourt(player.root, movement, RIM, HW, HL);
 const spots = [[0,4.6],[-3,4],[3,4],[-2,6],[2,6]];
@@ -854,6 +856,7 @@ function refreshRange() {
 
 function dribble(dt) {
   if (court.move(dt, true)) sfx.bounce(4);
+  if (guard) bodyContact(player.root.position,defenders[0].feet,HW,HL);
   ball.p.copy(player.pose(.22,0,0,0,court.motion,1,true));
 }
 
@@ -913,6 +916,21 @@ function release(input) {
 
 function launch() {
   const a = attempt, b = ball;
+  if (guard && canBlock(guard,defenders[0].feet,player.root.position,b.p,RIM)) {
+    // Reuse the rebound and automatic return, with no second scoring check.
+    a.phase = 'finish';
+    a.crossing = a.t;
+    const normal = _t.subVectors(player.root.position,defenders[0].feet).normalize();
+    b.v.copy(normal).multiplyScalar(3.2);
+    b.v.y = -2;
+    game.op++;
+    updateHUD();
+    sfx.rim();
+    setCue('ブロック！　斜め前か後ろで回避');
+    $('meter').classList.remove('good');
+    popup('ブロック！');
+    return;
+  }
   a.phase = 'flight';
   const range = court.distance();
   // The flight time grows with range so the ball descends into the basket.
@@ -1047,7 +1065,7 @@ function showOptions(){
   $('freeRules').classList.toggle('hidden', !freeMode());
   $('ballRules').classList.toggle('hidden',full);
   $('playerRules').classList.toggle('hidden', game.mode !== 'player');
-  document.querySelector('#levels span').textContent=full?'シュートの難しさ':'ディフェンスの強さ';
+  document.querySelector('#levels span').textContent=freeMode() && $('guardOn').checked ? '守備とシュートの難しさ' : full?'シュートの難しさ':'ディフェンスの強さ';
   document.querySelector('.small').textContent=freeMode() ? '一時停止で技の一覧を確認できます。着地したら移動できます。' : full?'PC はスペース長押し ・ P で一時停止':'PC はクリック / Space で跳ねる ・ 矢印 / WASD で移動 ・ P で一時停止';
   for(const el of document.querySelectorAll('#targets button,#modes button')){
     const on=el.dataset.mode===game.mode || Number(el.dataset.pts)===game.target;
@@ -1062,6 +1080,7 @@ for(const el of document.querySelectorAll('#targets button,#modes button')){
     showOptions();
   };
 }
+$('guardOn').addEventListener('change',showOptions);
 showOptions();
 $('retry').onclick=startGame;
 $('back').onclick=toTitle;
@@ -1104,10 +1123,22 @@ function startGame() {
   $('meter').classList.toggle('hidden',!playerMode());
   document.querySelector('.tm.op').textContent=playerMode()?'ミス':'DEF';
   ballMesh.scale.setScalar(playerMode() ? .12 / BALL_R : 1);
-  setDefenders(playerMode()?0:dif().start);
+  guard = freeMode() && $('guardOn').checked ? guardState(level) : null;
+  $('guardTip').classList.toggle('hidden', !guard);
+  $('pressure').classList.toggle('hidden', !guard);
+  setDefenders(guard ? 1 : playerMode() ? 0 : dif().start);
   if(playerMode()){
     attempt.index=0;
     if (freeMode()) court.reset();
+    if (guard) {
+      Object.assign(attempt,{phase:'ready',plan:null});
+      const d = defenders[0];
+      d.place(.28,RIM.z+4.65);
+      d.setLit(false);
+      d.trail.visible = d.arrow.g.visible = false;
+      d.root.scale.setScalar(.96);
+      updateGuard(0);
+    }
     resetBall();
     readyShot();
     snapCamera();
@@ -1119,6 +1150,10 @@ function startGame() {
   if (!playerMode() && !game.guided) $('guide').classList.remove('hidden');
 }
 function toTitle() {
+  if (guard) {
+    defenders[0].root.scale.setScalar(PLAYER_SCALE);
+    guard = null;
+  }
   clearInput();
   $('result').classList.add('hidden');
   player.root.visible=false;
@@ -1428,6 +1463,26 @@ function ballStep(dt) {
   }
 }
 
+// Free movement uses upright defensive footwork, independent of the ball-mode dives.
+function updateGuard(dt) {
+  const d = defenders[0], p = player.root.position;
+  defend(guard,d.feet,d.vel,p,RIM,attempt,dt,HW,HL);
+  const stride = Math.min(1,d.vel.length()/4);
+  d.phase += dt*(6+stride*9);
+  if (!guard.airTime) d.yaw = angDamp(d.yaw,Math.atan2(p.x-d.feet.x,p.z-d.feet.z),16,dt);
+  const crouch = (1-guard.arms)*.6;
+  d.rp.set(d.feet.x,.9-.16*crouch,d.feet.z);
+  posePlayer(d,dt,.18*crouch,crouch,0,stride);
+  for (const {arm,elbow,sign} of d.sides) {
+    arm.rotation.x = lerp(-.53,-2.64,guard.arms);
+    arm.rotation.z = sign*lerp(1.26,.12,guard.arms);
+    elbow.rotation.x = lerp(-.32,-.25,guard.arms);
+    elbow.rotation.z = -sign*.22*(1-guard.arms);
+  }
+  d.root.position.set(d.feet.x,d.rp.y*.96+guard.jump,d.feet.z);
+  uprightQ(d.yaw,0,d.root.quaternion);
+}
+
 // ---------- defenders AI ----------
 function angDamp(a, b, l, dt) {
   let d = b - a;
@@ -1614,6 +1669,14 @@ function camTarget(outPos, outLook) {
     if (freeMode()) {
       const shooting = ['jump', 'flight'].includes(attempt.phase);
       frameCourt(outPos, outLook, root.position, RIM, camera, portrait, shooting ? 1 : 0);
+      // Offset the view near mid-lane so the shooter does not hide the guard.
+      if (guard) {
+        const offset = (1-smooth(Math.abs(root.position.x),0,3.6))*(1.7-.7*portrait);
+        outPos.x += offset;
+        outPos.y += .42;
+        outLook.y += .22;
+        outLook.x += offset*.18;
+      }
       return 14;
     }
     outPos.set(1.85-portrait*.67,1.57,4.18-portrait*.72).applyQuaternion(root.quaternion).add(root.position);
@@ -1679,6 +1742,7 @@ function step(dt) {
   if(game.state==='result' || game.paused) return;
   if(player.root.visible){
     shootingStep(dt);
+    if (guard) updateGuard(dt);
     updateParts(dt);
     for(const n of nets) updateNet(n,dt);
     return;
@@ -1733,6 +1797,18 @@ function frame(now) {
     if (n >= 12) acc = 0;
   }
   if (running && player.root.visible && freeMode() && attempt.phase === 'ready') refreshRange();
+  if (guard) {
+    const p = player.root.position, feet = defenders[0].feet;
+    const close = p.distanceTo(feet) < 1.32 &&
+      (feet.x-p.x)*(RIM.x-p.x) + (feet.z-p.z)*(RIM.z-p.z) > 0;
+    const message = attempt.phase === 'ready' ? (close ? '密着　↖ ↗ か ↓' : 'フリー') :
+      attempt.phase === 'hold' || attempt.phase === 'jump' ? (close ? '守備が接近' : 'フリー') : '';
+    $('pressure').classList.toggle('hidden', !message);
+    if ($('pressure').textContent !== message) {
+      $('pressure').textContent = message;
+      $('pressure').classList.toggle('close',close);
+    }
+  }
   // ball visuals
   const b = ball;
   ballShape.position.copy(b.p);

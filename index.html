@@ -12,7 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-<link rel="stylesheet" href="style.css?v=40">
+<link rel="stylesheet" href="style.css?v=41">
 <script type="importmap">
 { "imports": { "three": "./vendor/three.module.min.js" } }
 </script>
@@ -26,6 +26,7 @@
   </div>
   <div id="clock"></div><div id="meter" class="hidden"><span id="cue"></span><div><i></i><b></b></div></div>
   <div id="freeControls" class="hidden">
+    <div id="pressure" class="hidden"></div>
     <div id="range"><span id="distance"></span><strong id="points"></strong></div>
     <div id="stick" aria-label="移動スティック" role="group">
       <svg viewBox="0 0 100 100" aria-hidden="true">
@@ -68,6 +69,7 @@
       <button id="practice" data-pts="0" class="hidden">練習</button>
     </div>
     <ul class="rules hidden" id="freeRules">
+      <li class="guardOption"><label><input id="guardOn" type="checkbox" checked> 1対1でプレイ</label>　外すと守備なし</li>
       <li>左スティックか<b>矢印キー / WASD</b>でドリブル</li>
       <li><b>シュートボタンかスペース</b>を長押しして、緑で離す</li>
       <li><b>↑ 前進</b>で近い順にダンク・レイアップ・フローター</li>
@@ -116,6 +118,7 @@
         <dt>↓ 後退</dt><dd>フェイダウェイ</dd>
         <dt>停止・範囲外</dt><dd>ジャンプシュート</dd>
       </dl>
+      <p id="guardTip">赤い選手が近いとブロックされます。斜め前で逆を突くか、後ろに跳んでかわそう。</p>
       <p>リングの真下やボードの裏からは少し離れよう</p>
     </div>
     <button id="resumeBtn" class="big">つづける</button>
@@ -123,7 +126,7 @@
   </div>
 </div>
 
-<script type="module" src="main.js?v=40"></script>
+<script type="module" src="main.js?v=41"></script>
 <script>
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
 </script>
